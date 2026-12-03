@@ -11,6 +11,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
@@ -306,7 +307,32 @@ class PlayerViewModel @Inject constructor(
                     if (downloadRepository?.isTranscodedDownload(mediaId) == true) {
                         activePlayerEngine = PlayerPreferences.PLAYER_ENGINE_MPV
                     }
-                    MediaItem.fromUri(downloadLocationUri(localFilePath))
+                    val offlineItem = offlineItemDetails ?: itemDetails
+                    apiMediaStreams = offlineItem?.let {
+                        PlayerTrack.resolveApiMediaStreams(it, null)
+                    }
+                    defaultAudioStreamIndex = offlineItem?.mediaSources?.firstOrNull()?.defaultAudioStreamIndex
+                    defaultSubtitleStreamIndex = offlineItem?.mediaSources?.firstOrNull()?.defaultSubtitleStreamIndex
+                    val subtitleConfigs = downloadRepository?.getOfflineSubtitlePaths(mediaId).orEmpty()
+                        .mapNotNull { (index, path) ->
+                            val stream = apiMediaStreams?.firstOrNull { it.index == index }
+                                ?: return@mapNotNull null
+                            val preferred = activePreferredSubtitleStreamIndex
+                            val selected = preferred == index || (preferred == null && stream.isDefault == true)
+                            var flags = if (selected) C.SELECTION_FLAG_DEFAULT else 0
+                            if (stream.isForced == true) flags = flags or C.SELECTION_FLAG_FORCED
+                            MediaItem.SubtitleConfiguration.Builder(downloadLocationUri(path))
+                                .setMimeType(subtitleMimeType(stream, path) ?: MimeTypes.APPLICATION_SUBRIP)
+                                .setId(index.toString())
+                                .setLanguage(stream.language)
+                                .setSelectionFlags(flags)
+                                .setLabel(stream.displayTitle ?: stream.title ?: stream.language ?: "Subtitle $index")
+                                .build()
+                        }
+                    MediaItem.Builder()
+                        .setUri(downloadLocationUri(localFilePath))
+                        .setSubtitleConfigurations(subtitleConfigs)
+                        .build()
                 } else {
                     sessionIsOfflinePlayback = false
 
@@ -427,7 +453,9 @@ class PlayerViewModel @Inject constructor(
                 )
                 playbackReporter.updateSession(playbackSession)
                 
-                mpvExternalSubtitleUrls = MPVPlayer.externalSubtitleUrls(
+                mpvExternalSubtitleUrls = if (sessionIsOfflinePlayback) {
+                    downloadRepository?.getOfflineSubtitlePaths(mediaId).orEmpty()
+                } else MPVPlayer.externalSubtitleUrls(
                     playbackRequest = playbackRequest,
                     mediaStreams = apiMediaStreams.orEmpty(),
                     itemId = mediaId,
@@ -786,9 +814,12 @@ class PlayerViewModel @Inject constructor(
 
     fun play() {
         exoPlayer?.play()
-        mpvPlayer?.play()
+        val mpvStarted = mpvPlayer?.play() == true
         if (isMpvPlayback()) {
-            _playerState.value = _playerState.value.copy(isPlaying = true, playWhenReady = true)
+            _playerState.value = _playerState.value.copy(
+                isPlaying = mpvStarted,
+                playWhenReady = mpvStarted
+            )
         }
     }
 
@@ -1261,6 +1292,15 @@ class PlayerViewModel @Inject constructor(
 
     private fun createMpvListener(): MpvPlayerController.Listener {
         return object : MpvPlayerController.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean) {
+                _playerState.value = _playerState.value.copy(
+                    isPlaying = playWhenReady,
+                    playWhenReady = playWhenReady
+                )
+                playbackReporter.onPlaybackPauseStateChanged()
+                if (!playWhenReady) persistPosition()
+            }
+
             override fun onBuffering() {
                 if (_playerState.value.error == null) {
                     _playerState.value = _playerState.value.copy(isLoading = true)

@@ -120,6 +120,12 @@ class DownloadRepository(context: Context) {
         return label != TranscodeProfiles.ORIGINAL
     }
 
+    fun getOfflineSubtitlePaths(itemId: String): Map<Int, String> {
+        return metadataStore.read(itemId)?.subtitlePaths.orEmpty().filter { (_, path) ->
+            storage.exists(path) && storage.length(path) > 0L
+        }
+    }
+
     fun updatePlaybackPosition(
         itemId: String,
         positionMs: Long,
@@ -176,6 +182,7 @@ class DownloadRepository(context: Context) {
                     throw IllegalStateException(messages.deleteFileFailed)
                 }
             }
+            storage.deleteSubtitlesForItem(itemId)
         }
 
         metadataStore.remove(itemId)
@@ -212,19 +219,14 @@ class DownloadRepository(context: Context) {
 
         val isTranscoded = quality != null && quality.label != TranscodeProfiles.ORIGINAL &&
             quality.maxBitrate != null && quality.maxHeight != null
-        val existingBytes = knownDownloadedBytes(current = current, metadata = metadata)
-        val startTimeTicks = if (isTranscoded && existingBytes > 0L) {
-            val bitrate = metadata?.transcodeBitrate
-                ?: (quality!!.maxBitrate!! + 192_000)
-            (existingBytes * 8L * 10_000_000L) / bitrate.toLong()
-        } else null
         val requestData = if (isTranscoded) {
             mediaRepository.getTranscodedDownloadRequest(
                 itemId = itemId,
                 maxBitrate = quality!!.maxBitrate!!,
                 maxHeight = quality.maxHeight!!,
                 audioStreamIndex = audioStreamIndex,
-                startTimeTicks = startTimeTicks
+                // Concatenating independently generated containers corrupts downloads.
+                startTimeTicks = null
             ).getOrElse {
                 mediaRepository.getItemDownloadRequest(itemId).getOrElse { fallbackError ->
                     val failureState = ItemDownloadState(
@@ -534,7 +536,10 @@ class DownloadRepository(context: Context) {
 
     private suspend fun downloadMetadataItem(item: BaseItemDto): BaseItemDto {
         val itemId = item.id ?: return item
-        return mediaRepository.getItemById(itemId).getOrNull() ?: item
+        val fetched = mediaRepository.getItemById(itemId).getOrNull() ?: item
+        val source = mediaRepository.getPlaybackInfo(itemId).getOrNull()?.mediaSources?.firstOrNull()
+        val streams = com.jellycine.player.core.PlayerTrack.resolveApiMediaStreams(fetched, source)
+        return if (streams.isNotEmpty()) fetched.copy(mediaStreams = streams) else fetched
     }
 
     private fun downloadedBytesForItem(itemId: String): Long {
@@ -633,6 +638,16 @@ class DownloadRepository(context: Context) {
                     filePath = destination.location
                 )
                 applyState(itemId, startState, forcePersist = true, forceRefreshTracked = true)
+                val subtitleRequests = mediaRepository.getSubtitleDownloadRequests(itemId, item)
+                val subtitlePaths = downloadOfflineSubtitles(
+                    itemId, subtitleRequests, storage,
+                    // Do not forward custom auth headers through cross-host redirects.
+                    httpClient.newBuilder().followRedirects(false).followSslRedirects(false)
+                        .callTimeout(30, java.util.concurrent.TimeUnit.SECONDS).build()
+                ) { call -> activeCalls[itemId] = call }
+                metadataStore.read(itemId)?.let { metadata ->
+                    metadataStore.persist(metadata.copy(subtitlePaths = metadata.subtitlePaths + subtitlePaths))
+                }
                 transfer.execute(itemId, requestData, destination, downloadId, initialBytes)
             } catch (_: CancellationException) {
                 if (canceledItems.contains(itemId)) {

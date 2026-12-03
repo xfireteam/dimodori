@@ -6,6 +6,9 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.jellycine.data.DataModuleConfig
+import com.jellycine.data.download.OfflineSubtitleRequest
+import com.jellycine.data.download.offlineSubtitleRequests
+import com.jellycine.data.model.AuthHeaderDto
 import com.jellycine.data.R
 import com.jellycine.data.api.MediaServerApi
 import com.jellycine.data.api.ThemerrDbApi
@@ -119,7 +122,7 @@ class MediaRepository(private val context: Context) {
         val authToken: String?,
         val fileExtension: String?,
         val estimatedBytes: Long = 0L,
-        val isTranscodeResume: Boolean = false
+        val supportsByteRangeResume: Boolean = true
     )
 
     @Volatile
@@ -1808,6 +1811,25 @@ class MediaRepository(private val context: Context) {
         }
     }
 
+    suspend fun getSubtitleDownloadRequests(
+        itemId: String,
+        item: BaseItemDto
+    ): List<OfflineSubtitleRequest> {
+        val config = getSessionConfig() ?: return emptyList()
+        val auth = createPlaybackAuthContext(config)
+        val token = config.accessToken?.takeIf { it.isNotBlank() } ?: return emptyList()
+        val header = AuthHeaderDto.fromServerType(
+            serverType = auth.serverType,
+            deviceId = auth.deviceId,
+            version = auth.clientVersion,
+            accessToken = token
+        ).asHeaderValue()
+        return offlineSubtitleRequests(
+            itemId, item, config.serverUrl, config.serverType,
+            mapOf("X-Emby-Token" to token, "Authorization" to header, "X-Emby-Authorization" to header)
+        )
+    }
+
     suspend fun getTranscodedDownloadRequest(
         itemId: String,
         maxBitrate: Int,
@@ -1887,7 +1909,7 @@ class MediaRepository(private val context: Context) {
                     authToken = accessToken,
                     fileExtension = container,
                     estimatedBytes = estimatedBytes,
-                    isTranscodeResume = startTimeTicks != null && startTimeTicks > 0L
+                    supportsByteRangeResume = false
                 )
             )
         } catch (e: Exception) {

@@ -218,6 +218,27 @@ class DownloadStorage(
         }
     }
 
+    fun getSubtitlesDirectory(): File {
+        val directory = appContext.getExternalFilesDir("subtitles")
+            ?: appContext.filesDir.resolve("subtitles")
+        check(directory.isDirectory || directory.mkdirs()) { "Subtitle storage unavailable" }
+        return directory
+    }
+
+    fun getSubtitleFile(itemId: String, streamIndex: Int, extension: String): File {
+        require(itemId.matches(Regex("[a-zA-Z0-9_-]+")))
+        require(streamIndex >= 0 && extension in setOf("srt", "vtt", "ass", "ttml"))
+        return File(getSubtitlesDirectory(), "${itemId}_${streamIndex}.$extension")
+    }
+
+    fun deleteSubtitlesForItem(itemId: String) {
+        require(itemId.matches(Regex("[a-zA-Z0-9_-]+")))
+        getSubtitlesDirectory().listFiles { _, name -> name.startsWith("${itemId}_") }
+            ?.forEach { file ->
+                check(!file.exists() || file.delete()) { "Could not delete local subtitle" }
+            }
+    }
+
     private fun String.toContentUriOrNull(): Uri? {
         val uri = runCatching { Uri.parse(this) }.getOrNull() ?: return null
         return uri.takeIf { it.scheme == "content" }
