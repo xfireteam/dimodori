@@ -135,6 +135,10 @@
     <string name="tv_voice_search_empty">No se reconocieron palabras. Inténtalo de nuevo o usa el teclado.</string>
     <string name="tv_voice_search_failed">No se pudo completar la búsqueda por voz. Inténtalo de nuevo o usa el teclado.</string>
     <string name="tv_voice_search_unavailable">El reconocimiento de voz no está disponible en este dispositivo. Puedes usar el teclado.</string>
+    <string name="tv_voice_search_opening">Abriendo el reconocimiento de voz de Android…</string>
+    <string name="tv_voice_search_not_ready">La búsqueda por voz aún no está lista. Espera a que termine de abrirse la pantalla e inténtalo de nuevo.</string>
+    <string name="tv_voice_search_busy">Ya hay un dictado pendiente. Termínalo o cancélalo antes de intentarlo de nuevo.</string>
+    <string name="tv_voice_search_cancelled">Se canceló la búsqueda por voz. Puedes intentarlo de nuevo o usar el teclado.</string>
     <string name="clear_search">Borrar búsqueda</string>
     <string name="search_empty_default">Empieza a escribir para buscar películas y series</string>
     <string name="search_no_results">No se han encontrado resultados</string>

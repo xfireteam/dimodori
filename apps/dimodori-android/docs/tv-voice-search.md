@@ -31,6 +31,30 @@ se descarta, en vez de aplicarse a una pantalla nueva.
 
 ## Verificación local
 
+### Corrección del clic sin respuesta
+
+Se eliminó el requisito de `RESUMED` para iniciar el reconocimiento desde la
+pantalla de búsqueda: una entrada de navegación visible en `STARTED` también
+puede abrirlo. Antes, ese clic se ignoraba sin aviso. No se afirma que éste
+sea el único problema de un dispositivo real sin una traza del mismo.
+
+Los resultados que llegan antes de `ON_START` ahora esperan a que la pantalla
+esté activa, en vez de descartarse. El trabajo se cancela al abandonar la
+composición y se mantienen las comprobaciones de servidor/cuenta.
+
+El buscador muestra mensajes accesibles de apertura, cancelación, solicitud
+pendiente, pantalla no lista, proveedor ausente o fallo. Ya no depende de un
+Toast para explicar los errores. `adb logcat -s TvVoiceSearch` permite ver
+estado de apertura y código de retorno; no se registra el texto dictado ni
+datos del servidor/cuenta.
+
+Para NVIDIA SHIELD TV con Android 11, verificar que hay un proveedor del
+sistema capaz de atender `ACTION_RECOGNIZE_SPEECH`. No se añadió una API
+externa ni se exige un proveedor por nombre de paquete. Un proveedor ausente
+requiere revisar el servicio de voz del dispositivo; añadir una biblioteca
+por sí sola no lo proporciona. Referencia de la API:
+https://developer.android.com/reference/android/speech/RecognizerIntent
+
 Con `kotlinc`, Java y Python en PATH:
 
 ```sh
@@ -55,6 +79,9 @@ También se prueba el adaptador real de Activity Result con un proveedor simulad
 respuesta válida, cancelación, vacío, error, proveedor inexistente, solicitudes
 duplicadas, cambio de servidor y abandono/recreación de pantalla. El proveedor
 simulado no confirma que un mando o servicio de voz concreto funcione.
+Se añadieron casos de entrada de navegación `STARTED`, resultado anticipado
+durante `CREATED` y avisos ante clics inactivos/duplicados. Requieren la misma
+ejecución instrumentada, no basta con los contratos de código.
 
 ## Comprobación en televisor real
 

@@ -15,8 +15,13 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.core.app.ActivityOptionsCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.dimodori.app.ui.playerpip.PipTestActivity
+import com.jellycine.shared.R
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -34,6 +39,8 @@ class VoiceSearchTest {
     private var launchCode = 0
     private var unavailable = false
     private var launchedIntent: Intent? = null
+    private var navigationState by mutableStateOf(Lifecycle.State.RESUMED)
+    private val statuses = mutableListOf<Int?>()
     private val registry = object : ActivityResultRegistry() {
         override fun <I, O> onLaunch(
             requestCode: Int,
@@ -50,7 +57,18 @@ class VoiceSearchTest {
 
     private fun showVoice() {
         compose.setContent {
-            CompositionLocalProvider(LocalActivityResultRegistryOwner provides
+            val screenOwner = remember {
+                object : LifecycleOwner {
+                    override val lifecycle = LifecycleRegistry(this)
+                }
+            }
+            SideEffect { screenOwner.lifecycle.currentState = navigationState }
+            DisposableEffect(screenOwner) {
+                onDispose { screenOwner.lifecycle.currentState = Lifecycle.State.DESTROYED }
+            }
+            CompositionLocalProvider(
+                LocalLifecycleOwner provides screenOwner,
+                LocalActivityResultRegistryOwner provides
                 object : ActivityResultRegistryOwner {
                     override val activityResultRegistry = registry
                 }
@@ -60,6 +78,7 @@ class VoiceSearchTest {
                         currentScope = { scope },
                         onQuery = { query = it },
                         onReturned = { returns++ },
+                        onStatus = { statuses.add(it) },
                     )
                     Button(onClick = voice) { Text("Dictate") }
                 }
@@ -159,5 +178,51 @@ class VoiceSearchTest {
         launch()
         result(Activity.RESULT_OK, arrayListOf("New screen"))
         assertEquals("New screen", query)
+    }
+
+    @Test
+    fun startedNavigationEntryOpensRecognizerInsteadOfSilentlyIgnoringClick() {
+        navigationState = Lifecycle.State.STARTED
+        showVoice()
+        launch()
+        assertEquals(1, launches)
+        assertEquals(R.string.tv_voice_search_opening, statuses.last())
+        result(Activity.RESULT_OK, arrayListOf("Started screen"))
+        assertEquals("Started screen", query)
+        assertEquals(1, returns)
+        assertNull(statuses.last())
+    }
+
+    @Test
+    fun earlyActivityResultWaitsForScreenInsteadOfDiscardingRecognizedTitle() {
+        showVoice()
+        launch()
+        compose.runOnIdle { navigationState = Lifecycle.State.CREATED }
+        compose.waitForIdle()
+        result(Activity.RESULT_OK, arrayListOf("Early result"))
+        assertEquals("Previous title", query)
+        assertEquals(0, returns)
+        compose.runOnIdle { navigationState = Lifecycle.State.STARTED }
+        compose.waitForIdle()
+        assertEquals("Early result", query)
+        assertEquals(1, returns)
+    }
+
+    @Test
+    fun inactiveAndDuplicateClicksAlwaysReportWhyTheyCannotLaunch() {
+        navigationState = Lifecycle.State.CREATED
+        showVoice()
+        launch()
+        assertEquals(0, launches)
+        assertEquals(R.string.tv_voice_search_not_ready, statuses.last())
+        compose.runOnIdle { navigationState = Lifecycle.State.STARTED }
+        compose.waitForIdle()
+        launch()
+        launch()
+        assertEquals(1, launches)
+        assertEquals(R.string.tv_voice_search_busy, statuses.last())
+        result(Activity.RESULT_CANCELED)
+        assertEquals(R.string.tv_voice_search_cancelled, statuses.last())
+        assertEquals("Previous title", query)
     }
 }

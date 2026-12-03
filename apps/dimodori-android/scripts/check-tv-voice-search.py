@@ -32,7 +32,10 @@ class VoiceSearchContract(unittest.TestCase):
         self.assertEqual(source.count("onVoice = startVoiceSearch"), 2)
         self.assertIn("viewModel.updateSearchQuery(query)", source)
         self.assertIn("onReturned = { restoreVoiceFocus = true }", source)
-        self.assertIn("lifecycleOwner.lifecycle.withResumed", source)
+        self.assertIn("lifecycleOwner.lifecycle.withStarted", source)
+        self.assertIn("onStatus = { voiceStatus = it }", source)
+        self.assertIn("text = stringResource(message)", source)
+        self.assertIn("liveRegion = LiveRegionMode.Polite", source)
         self.assertLess(source.index("withFrameNanos"), source.index("voiceFocusRequester.requestFocus()"))
         self.assertIn("onLetterClick = { viewModel.updateSearchQuery(searchQuery + it) }", source)
         self.assertIn("if (isKeyboardOpen) keyboardFocusRequester.requestFocus()", source)
@@ -47,15 +50,23 @@ class VoiceSearchContract(unittest.TestCase):
                          "RecognizerIntent.EXTRA_LANGUAGE, locale",
                          "LocalConfiguration.current.locales[0].toLanguageTag()",
                          "request.begin(currentScope())",
-                         "is VoiceSearchOutcome.Query -> currentOnQuery(outcome.text)",
-                         "catch (_: ActivityNotFoundException)",
-                         "catch (_: RuntimeException)",
+                         "is VoiceSearchOutcome.Query ->",
+                         "currentOnQuery(outcome.text)",
+                         "catch (error: ActivityNotFoundException)",
+                         "catch (error: RuntimeException)",
                          "onDispose { request.invalidate() }",
-                         "Lifecycle.State.STARTED", "Lifecycle.State.RESUMED"):
+                         "Lifecycle.State.STARTED", "lifecycle.withStarted",
+                         "currentOnStatus(R.string.tv_voice_search_not_ready)",
+                         "currentOnStatus(R.string.tv_voice_search_busy)",
+                         "currentOnStatus(R.string.tv_voice_search_opening)",
+                         "currentOnStatus(R.string.tv_voice_search_unavailable)"):
             self.assertIn(expected, source)
         self.assertEqual(source.count("launcher.launch("), 1)
         self.assertNotIn("SpeechRecognizer.create", source)
         self.assertNotIn("RECORD_AUDIO", source)
+        self.assertNotIn("Lifecycle.State.RESUMED", source)
+        # Await screen visibility on callback; do not silently invalidate early results.
+        self.assertNotIn("Lifecycle.State.STARTED)) request.invalidate()", source)
 
     def test_no_recording_permissions_or_required_microphone(self):
         manifest = ET.parse(ROOT / "phone/src/main/AndroidManifest.xml").getroot()
@@ -67,7 +78,9 @@ class VoiceSearchContract(unittest.TestCase):
 
     def test_localized_messages_are_complete_and_unique(self):
         names = ("tv_voice_search", "tv_voice_search_prompt", "tv_voice_search_empty",
-                 "tv_voice_search_failed", "tv_voice_search_unavailable")
+                 "tv_voice_search_failed", "tv_voice_search_unavailable",
+                 "tv_voice_search_opening", "tv_voice_search_not_ready",
+                 "tv_voice_search_busy", "tv_voice_search_cancelled")
         for locale in ("values", "values-es"):
             root = ET.parse(ROOT / f"shared/src/androidMain/res/{locale}/strings.xml").getroot()
             for name in names:

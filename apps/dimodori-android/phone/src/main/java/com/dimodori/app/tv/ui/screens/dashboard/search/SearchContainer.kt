@@ -32,6 +32,9 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,7 +45,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.withResumed
+import androidx.lifecycle.withStarted
 import com.jellycine.shared.R
 import com.jellycine.shared.util.image.disableEmbyPosterEnhancers
 import com.jellycine.data.model.BaseItemDto
@@ -134,6 +137,7 @@ fun SearchContainer(
 
     var isKeyboardOpen by remember { mutableStateOf(false) }
     var restoreVoiceFocus by remember { mutableStateOf(false) }
+    var voiceStatus by remember { mutableStateOf<Int?>(null) }
     val startVoiceSearch = rememberVoiceSearch(
         currentScope = {
             authRepository.getActiveSessionSnapshot().let {
@@ -145,11 +149,12 @@ fun SearchContainer(
             isKeyboardOpen = true
         },
         onReturned = { restoreVoiceFocus = true },
+        onStatus = { voiceStatus = it },
     )
 
     LaunchedEffect(restoreVoiceFocus, isKeyboardOpen) {
         if (restoreVoiceFocus) {
-            lifecycleOwner.lifecycle.withResumed { }
+            lifecycleOwner.lifecycle.withStarted { }
             // Let the result/keyboard branch attach its new focus targets first.
             withFrameNanos { }
             voiceFocusRequester.requestFocus()
@@ -373,6 +378,20 @@ fun SearchContainer(
                     }
                 }
             }
+        }
+        voiceStatus?.let { message ->
+            Text(
+                text = stringResource(message),
+                color = Color.White,
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 32.dp, vertical = 12.dp)
+                    .background(Color(0xFF232323), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+            )
         }
     }
 }
