@@ -37,6 +37,7 @@ import com.jellycine.player.core.PlayerTrack
 import com.jellycine.player.core.PlayerUtils
 import com.jellycine.player.core.RemoteTrailerUrl
 import com.jellycine.player.preferences.PlayerPreferences
+import com.jellycine.shared.playback.ConnectionRecovery
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -112,6 +113,31 @@ class PlayerViewModel @Inject constructor(
     private var hasRenderedFirstFrame = false
     private var mpvExternalSubtitleUrls: Map<Int, String> = emptyMap()
     private var remotePlaybackRequestKey: String? = null
+    private val connectionRecovery = ConnectionRecovery(
+        mediaRepository, viewModelScope,
+        onReconnect = { restartForConnectionChange() },
+        shouldObserve = { _playerState.value.playWhenReady },
+        onUnavailable = {
+            _playerState.value = _playerState.value.copy(
+                isLoading = false, isPlaying = false,
+                error = "No se pudo reconectar al servidor. Tu sesión sigue guardada."
+            )
+        }
+    )
+
+    private fun restartForConnectionChange() {
+        val context = playerContext ?: return
+        val mediaId = playbackSession.mediaId ?: return
+        if (playbackSession.isOfflinePlayback) return
+        val position = getCurrentPosition().coerceAtLeast(_playerState.value.currentPosition)
+        val shouldPlay = _playerState.value.playWhenReady
+        val details = currentItemDetails
+        val tracks = _preferredStreamIndexes.value
+        val engine = activePlayerEngine
+        releasePlayer()
+        initializePlayer(context, mediaId, details, tracks.audioStreamIndex, tracks.subtitleStreamIndex,
+            position, shouldPlay, engine)
+    }
 
     private fun isMpvPlayback(): Boolean {
         return activePlayerEngine == PlayerPreferences.PLAYER_ENGINE_MPV
@@ -153,6 +179,7 @@ class PlayerViewModel @Inject constructor(
         startPlayback: Boolean = true,
         forcedPlayerEngine: String? = null
     ) {
+        connectionRecovery.stop()
         remoteStartupJob?.cancel()
         remoteStartupJob = null
         playerInitializationJob?.cancel()
@@ -226,6 +253,7 @@ class PlayerViewModel @Inject constructor(
                 downloadRepository = DownloadRepositoryProvider.getInstance(context)
                 val offlinePath = downloadRepository?.getOfflineFilePath(mediaId)
                 val hasOfflineFile = !offlinePath.isNullOrBlank()
+                val initializationBinding = if (hasOfflineFile) null else mediaRepository.connectionBinding()
                 val offlineItemDetails = if (hasOfflineFile) {
                     downloadRepository?.offlineItemMetadata(mediaId)
                 } else {
@@ -547,6 +575,7 @@ class PlayerViewModel @Inject constructor(
                     isHdrEnabled = isHdrPlayback,
                     hdrFormat = hdrFormat
                 )
+                connectionRecovery.start(initializationBinding, mediaId)
                 if (primaryMediaSource?.isRemote == true && startPlayback) {
                     val expectedExo = exoPlayer
                     val expectedMpv = mpvPlayer
@@ -1099,6 +1128,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun releasePlayer() {
+        connectionRecovery.stop()
         playerInitializationJob?.cancel()
         playerInitializationJob = null
         remoteStartupJob?.cancel()
@@ -1326,6 +1356,8 @@ class PlayerViewModel @Inject constructor(
             }
 
             override fun onEnded() {
+                if (getDuration() > 30_000 && getCurrentPosition() < getDuration() - 30_000 &&
+                    connectionRecovery.retryAfterNetworkError()) return
                 _playerState.value = _playerState.value.copy(
                     isPlaying = false,
                     playWhenReady = false,
@@ -1614,6 +1646,10 @@ class PlayerViewModel @Inject constructor(
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
             hasRenderedFirstFrame = false
             val httpStatus = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+            if (httpStatus !in listOf(401, 403) &&
+                (error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                    error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT) &&
+                connectionRecovery.retryAfterNetworkError()) return
             Log.w(
                 TAG,
                 "Playback failed: ${error.errorCodeName}; cause=${error.cause?.javaClass?.simpleName}; status=$httpStatus"

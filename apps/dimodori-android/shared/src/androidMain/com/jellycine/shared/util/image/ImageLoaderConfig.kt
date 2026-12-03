@@ -13,6 +13,7 @@ import com.jellycine.data.DataModuleConfig
 import com.jellycine.data.datastore.DataStoreProvider
 import com.jellycine.data.model.AuthHeaderDto
 import com.jellycine.data.network.ServerType
+import com.jellycine.data.network.ServerConnectionManager
 import com.jellycine.data.preferences.NetworkPreferences
 import com.jellycine.data.security.AuthSessionIds
 import com.jellycine.data.security.LEGACY_ACCESS_TOKEN_KEY
@@ -90,50 +91,43 @@ object ImageLoaderConfig {
     private fun createAuthenticatedOkHttpClient(context: Context): OkHttpClient {
         val dataStore = DataStoreProvider.getDataStore(context)
         val secureSessionStore = SecureSessionStore(context)
-        val authHeaderLock = Any()
-        var cachedAuthHeader: String? = null
-        var cachedAuthHeaderAt = 0L
-        val authHeaderTtlMs = 1200L
-
-        fun buildAuthHeader(): String {
-            val now = System.currentTimeMillis()
-            synchronized(authHeaderLock) {
-                val existingHeader = cachedAuthHeader
-                if (existingHeader != null && (now - cachedAuthHeaderAt) < authHeaderTtlMs) {
-                    return existingHeader
-                }
-
-                val preferences = runBlocking {
-                    runCatching { dataStore.data.first() }.getOrNull()
-                }
-                val serverUrl = preferences?.get(SERVER_URL_KEY)
-                val userId = preferences?.get(USER_ID_KEY)
-                val accessToken = if (!serverUrl.isNullOrBlank() && !userId.isNullOrBlank()) {
-                    secureSessionStore.getToken(AuthSessionIds.buildServerId(serverUrl, userId))
-                } else {
-                    null
-                } ?: preferences?.get(LEGACY_ACCESS_TOKEN_KEY)
-                val serverType = preferences?.get(SERVER_TYPE_KEY)?.let {
-                    runCatching { ServerType.valueOf(it) }.getOrNull()
-                }
-                val header = AuthHeaderDto.fromServerType(
-                    serverType = serverType,
-                    deviceId = deviceId,
-                    version = DataModuleConfig.CLIENT_VERSION,
-                    accessToken = accessToken
-                ).asHeaderValue()
-                cachedAuthHeader = header
-                cachedAuthHeaderAt = now
-                return header
-            }
-        }
-
+        val connections = ServerConnectionManager.get(context)
         val authInterceptor = Interceptor { chain ->
             val originalRequest = chain.request()
-            val authHeader = buildAuthHeader()
+            val preferences = runBlocking { dataStore.data.first() }
+            val serverUrl = preferences[SERVER_URL_KEY]
+            val userId = preferences[USER_ID_KEY]
+            val accessToken = (if (!serverUrl.isNullOrBlank() && !userId.isNullOrBlank()) {
+                secureSessionStore.getToken(AuthSessionIds.buildServerId(serverUrl, userId))
+            } else null) ?: preferences[LEGACY_ACCESS_TOKEN_KEY]
+            val serverType = preferences[SERVER_TYPE_KEY]?.let {
+                runCatching { ServerType.valueOf(it) }.getOrNull()
+            }
+            val routedUrl = if (!serverUrl.isNullOrBlank() && !userId.isNullOrBlank()) {
+                connections.resourceUrl(serverUrl, userId, serverType, originalRequest.url.toString())
+            } else null
+            if (routedUrl == null) {
+                // Unrelated TMDB/YouTube/CDN images never receive the server token.
+                return@Interceptor chain.proceed(originalRequest.newBuilder()
+                    .removeHeader("Authorization").removeHeader("X-Emby-Authorization")
+                    .removeHeader("X-Emby-Token").build())
+            }
+            val latest = runBlocking { dataStore.data.first() }
+            if (latest[SERVER_URL_KEY] != serverUrl || latest[USER_ID_KEY] != userId ||
+                (secureSessionStore.getToken(AuthSessionIds.buildServerId(serverUrl!!, userId!!))
+                    ?: latest[LEGACY_ACCESS_TOKEN_KEY]) != accessToken) {
+                throw java.io.IOException("La cuenta cambió durante la carga de la imagen.")
+            }
+            val authHeader = AuthHeaderDto.fromServerType(
+                serverType = serverType,
+                deviceId = deviceId,
+                version = DataModuleConfig.CLIENT_VERSION,
+                accessToken = accessToken
+            ).asHeaderValue()
             val newRequest = originalRequest.newBuilder()
-                .addHeader("Authorization", authHeader)
-                .addHeader("X-Emby-Authorization", authHeader)
+                .url(routedUrl)
+                .header("Authorization", authHeader)
+                .header("X-Emby-Authorization", authHeader)
                 .addHeader("Content-Type", "application/json")
                 .build()
 
@@ -160,6 +154,8 @@ object ImageLoaderConfig {
             .writeTimeout(15, TimeUnit.SECONDS)
             .dispatcher(dispatcher)
             .connectionPool(ConnectionPool(24, 5, TimeUnit.MINUTES))
+            .followRedirects(false)
+            .followSslRedirects(false)
             .addInterceptor(authInterceptor)
             .build()
     }

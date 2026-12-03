@@ -134,12 +134,16 @@ object NetworkModule {
         accessToken: String? = null,
         serverType: ServerType? = null,
         storageDir: File? = null,
-        timeoutConfig: NetworkTimeoutConfig? = null
+        timeoutConfig: NetworkTimeoutConfig? = null,
+        authScopeKey: String? = null,
+        onUnauthorized: (() -> Unit)? = null
     ): MediaServerApi {
         val baseUrlStd = trimTrailingSlash(baseUrl, trailingSlash = true)
         val endpointType = serverType ?: inferServerType(baseUrlStd)
         val resolvedTimeoutConfig = timeoutConfig ?: defaultTimeoutConfig()
         val cacheKey = buildString {
+            append(authScopeKey.orEmpty())
+            append("|")
             append(trimTrailingSlash(baseUrlStd))
             append("|")
             append(accessToken.orEmpty())
@@ -158,7 +162,8 @@ object NetworkModule {
             accessToken = accessToken,
             serverType = endpointType,
             storageDir = storageDir,
-            timeoutConfig = resolvedTimeoutConfig
+            timeoutConfig = resolvedTimeoutConfig,
+            onUnauthorized = onUnauthorized
         )
         val httpClient = createHttpClient(
             baseUrl = baseUrlStd,
@@ -217,7 +222,8 @@ object NetworkModule {
         accessToken: String? = null,
         serverType: ServerType,
         storageDir: File? = null,
-        timeoutConfig: NetworkTimeoutConfig
+        timeoutConfig: NetworkTimeoutConfig,
+        onUnauthorized: (() -> Unit)? = null
     ): OkHttpClient {
         val dispatcher = Dispatcher().apply {
             maxRequests = 128
@@ -232,6 +238,10 @@ object NetworkModule {
             .dispatcher(dispatcher)
             .connectionPool(ConnectionPool(32, 5, TimeUnit.MINUTES))
             .retryOnConnectionFailure(true)
+        if (!accessToken.isNullOrBlank()) {
+            // A redirect must not forward custom authentication headers to another host.
+            builder.followRedirects(false).followSslRedirects(false)
+        }
 
         if (storageDir != null) {
             val networkStore = File(storageDir, "media_store/network_http_cache")
@@ -246,12 +256,14 @@ object NetworkModule {
             val authHeader = buildAuthHeader(accessToken, deviceId, serverType)
 
             val newRequest = originalRequest.newBuilder()
-                .addHeader("Authorization", authHeader)
-                .addHeader("X-Emby-Authorization", authHeader)
+                .header("Authorization", authHeader)
+                .header("X-Emby-Authorization", authHeader)
                 .addHeader("Content-Type", "application/json")
                 .build()
 
-            chain.proceed(newRequest)
+            chain.proceed(newRequest).also { response ->
+                if (response.code == 401 && !accessToken.isNullOrBlank()) onUnauthorized?.invoke()
+            }
         }
 
         val cacheInterceptor = Interceptor { chain ->

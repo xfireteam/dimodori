@@ -17,6 +17,7 @@ import com.jellycine.data.network.ServerEndpoint
 import com.jellycine.data.network.ServerType
 import com.jellycine.data.network.canonicalServerUrl
 import com.jellycine.data.network.NetworkModule
+import com.jellycine.data.network.ServerConnectionManager
 import com.jellycine.data.preferences.NetworkPreferences
 import com.jellycine.data.security.AuthSessionIds
 import com.jellycine.data.security.LEGACY_ACCESS_TOKEN_KEY
@@ -142,6 +143,15 @@ class AuthRepository(private val context: Context) {
     private fun buildServerId(serverUrl: String, userId: String): String {
         return AuthSessionIds.buildServerId(serverUrl, userId)
     }
+
+    private fun logicalUrlAfterAuthentication(
+        preferences: Preferences, endpoint: ServerEndpoint, userId: String, physicalId: String
+    ): String = savedServers(preferences[SAVED_SERVERS_KEY]).firstOrNull { saved ->
+        saved.userId == userId && saved.serverTypeRaw == endpoint.serverType.name &&
+            ServerConnectionManager.get(context).matchesAuthenticatedServer(
+                saved.serverUrl, userId, physicalId, endpoint.serverType, endpoint.baseUrl
+            )
+    }?.serverUrl ?: endpoint.baseUrl
 
     private fun currentServerId(preferences: Preferences): String? {
         val explicitId = preferences[ACTIVE_SERVER_ID_KEY]?.takeIf { it.isNotBlank() }
@@ -496,9 +506,20 @@ class AuthRepository(private val context: Context) {
             runCatching { ServerType.valueOf(it) }.getOrNull()
         }
         if (isSameServer(serverUrl, savedServerUrl) && savedServerUrl != null && savedServerType != null) {
+            val savedUser = preferences[USER_ID_KEY]
+            val activeUrl = if (!savedUser.isNullOrBlank()) {
+                try {
+                    ServerConnectionManager.get(context)
+                        .resolve(savedServerUrl, savedUser, savedServerType).baseUrl
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    return Result.failure(error)
+                }
+            } else savedServerUrl
             return Result.success(
                 ServerEndpoint(
-                    baseUrl = savedServerUrl,
+                    baseUrl = activeUrl,
                     serverType = savedServerType,
                     serverInfo = ServerInfo(
                         serverName = preferences[SERVER_NAME_KEY]
@@ -571,9 +592,12 @@ class AuthRepository(private val context: Context) {
             val response = api.authenticateByName(AuthenticationRequest(username, password))
             if (response.isSuccessful && response.body() != null) {
                 val authResult = response.body()!!
+                val logicalUrl = logicalUrlAfterAuthentication(
+                    preferences, endpoint, authResult.user.id, authResult.serverId
+                )
                 val savedServer = SavedServer(
-                    id = buildServerId(serverUrl = endpoint.baseUrl, userId = authResult.user.id),
-                    serverUrl = endpoint.baseUrl,
+                    id = buildServerId(serverUrl = logicalUrl, userId = authResult.user.id),
+                    serverUrl = logicalUrl,
                     serverName = serverName,
                     serverTypeRaw = endpoint.serverType.name,
                     username = username,
@@ -583,13 +607,17 @@ class AuthRepository(private val context: Context) {
                 )
 
                 secureSessionStore.putToken(savedServer.id, authResult.accessToken)
+                ServerConnectionManager.get(context).rememberAuthenticated(
+                    logicalUrl, authResult.user.id, authResult.serverId, endpoint.serverType,
+                    listOfNotNull(endpoint.baseUrl, endpoint.serverInfo.localAddress, endpoint.serverInfo.wanAddress)
+                )
                 try {
                     dataStore.edit { prefs ->
                         val existingServers = savedServers(prefs[SAVED_SERVERS_KEY])
                         val updatedServers = upsertSavedServer(existingServers, savedServer)
                         prefs[SAVED_SERVERS_KEY] = serializeSavedServers(updatedServers)
                         prefs[ACTIVE_SERVER_ID_KEY] = savedServer.id
-                        prefs[SERVER_URL_KEY] = endpoint.baseUrl
+                        prefs[SERVER_URL_KEY] = savedServer.serverUrl
                         prefs[SERVER_NAME_KEY] = serverName
                         prefs[SERVER_TYPE_KEY] = endpoint.serverType.name
                         prefs[LEGACY_ACCESS_TOKEN_KEY] = ""
@@ -675,9 +703,12 @@ class AuthRepository(private val context: Context) {
             if (response.isSuccessful && response.body() != null) {
                 val authResult = response.body()!!
                 val persistedUsername = authResult.user.name.trim().ifBlank { authResult.user.id }
+                val logicalUrl = logicalUrlAfterAuthentication(
+                    preferences, endpoint, authResult.user.id, authResult.serverId
+                )
                 val savedServer = SavedServer(
-                    id = buildServerId(serverUrl = endpoint.baseUrl, userId = authResult.user.id),
-                    serverUrl = endpoint.baseUrl,
+                    id = buildServerId(serverUrl = logicalUrl, userId = authResult.user.id),
+                    serverUrl = logicalUrl,
                     serverName = serverName,
                     serverTypeRaw = endpoint.serverType.name,
                     username = persistedUsername,
@@ -687,13 +718,17 @@ class AuthRepository(private val context: Context) {
                 )
 
                 secureSessionStore.putToken(savedServer.id, authResult.accessToken)
+                ServerConnectionManager.get(context).rememberAuthenticated(
+                    logicalUrl, authResult.user.id, authResult.serverId, endpoint.serverType,
+                    listOfNotNull(endpoint.baseUrl, endpoint.serverInfo.localAddress, endpoint.serverInfo.wanAddress)
+                )
                 try {
                     dataStore.edit { prefs ->
                         val existingServers = savedServers(prefs[SAVED_SERVERS_KEY])
                         val updatedServers = upsertSavedServer(existingServers, savedServer)
                         prefs[SAVED_SERVERS_KEY] = serializeSavedServers(updatedServers)
                         prefs[ACTIVE_SERVER_ID_KEY] = savedServer.id
-                        prefs[SERVER_URL_KEY] = endpoint.baseUrl
+                        prefs[SERVER_URL_KEY] = savedServer.serverUrl
                         prefs[SERVER_NAME_KEY] = serverName
                         prefs[SERVER_TYPE_KEY] = endpoint.serverType.name
                         prefs[LEGACY_ACCESS_TOKEN_KEY] = ""
@@ -736,6 +771,26 @@ class AuthRepository(private val context: Context) {
             preferences[IS_AUTHENTICATED_KEY] = false
         }
         seerrRepository.disconnect(loggedOutServerId)
+    }
+
+    /** Only a definitive 401 for the still-active token may request another sign-in. */
+    suspend fun requestReauthentication(accountKey: String, rejectedToken: String?) {
+        if (rejectedToken.isNullOrBlank()) return
+        var changed = false
+        dataStore.edit { preferences ->
+            if (currentServerId(preferences) == accountKey &&
+                secureSessionStore.getToken(accountKey) == rejectedToken &&
+                preferences[IS_AUTHENTICATED_KEY] == true) {
+                preferences[IS_AUTHENTICATED_KEY] = false
+                changed = true
+            }
+        }
+        if (changed) android.os.Handler(android.os.Looper.getMainLooper()).post {
+            android.widget.Toast.makeText(
+                context, context.getString(R.string.auth_error_saved_session_expired),
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+        }
     }
 
     private suspend fun legacyStorageMigrated() {

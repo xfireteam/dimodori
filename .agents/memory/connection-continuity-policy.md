@@ -1,0 +1,24 @@
+---
+name: Continuidad de sesión de DIMODORI
+description: Identidad de cuenta independiente de LAN/WAN y límite conservador para accesos antiguos.
+---
+
+Conservar una sola cuenta al alternar entre las direcciones local y pública del
+mismo servidor. Cambiar de transporte no debe equivaler a cerrar sesión.
+
+**Why:** El usuario describió que al salir de casa tenía que cerrar sesión y elegir
+otra vez el servidor para usar su IP pública, y pidió la continuidad que observa en Emby.
+
+**How to apply:** Mantener estables las asociaciones de credenciales y preferencias.
+Comprobar identidad física y protocolo antes de reutilizar el acceso en una ruta
+alternativa; un nombre de servidor o usuario coincidente no basta.
+
+No adivinar una identidad física para las sesiones antiguas que no la guardaron.
+Su primera verificación requiere que responda la dirección original, o un nuevo
+acceso explícito del usuario. Este límite es deliberado.
+
+**Why:** Una IP privada puede pertenecer a otro equipo al cambiar de Wi-Fi; resolver
+automáticamente esa ambigüedad podría enviar un acceso válido a otro servidor.
+
+**How to apply:** Conservar la sesión durante fallos temporales y explicar el límite
+de migración, en lugar de borrar tokens o relajar las comprobaciones para ocultarlo.

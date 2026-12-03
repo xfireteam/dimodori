@@ -27,6 +27,7 @@ import com.jellycine.player.core.PlayerState
 import com.jellycine.player.core.PlayerTrack
 import com.jellycine.player.core.PlayerUtils
 import com.jellycine.player.preferences.PlayerPreferences
+import com.jellycine.shared.playback.ConnectionRecovery
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -84,6 +85,29 @@ class PlayerViewModel @Inject constructor(
     private var initializationJob: Job? = null
     private var remoteStartupJob: Job? = null
     private var hasRenderedFirstFrame = false
+    private val connectionRecovery = ConnectionRecovery(
+        mediaRepository, viewModelScope,
+        onReconnect = { restartForConnectionChange() },
+        shouldObserve = { _playerState.value.playWhenReady },
+        onUnavailable = {
+            _playerState.value = _playerState.value.copy(
+                isLoading = false, isPlaying = false,
+                error = "No se pudo reconectar al servidor. Tu sesión sigue guardada."
+            )
+        }
+    )
+
+    private fun restartForConnectionChange() {
+        val context = playerContext ?: return
+        val mediaId = playbackSession.mediaId ?: return
+        val position = getCurrentPosition().coerceAtLeast(_playerState.value.currentPosition)
+        val shouldPlay = _playerState.value.playWhenReady
+        val details = currentItemDetails
+        val tracks = _preferredStreamIndexes.value
+        releasePlayer()
+        initializePlayer(context, mediaId, details, tracks.audioStreamIndex, tracks.subtitleStreamIndex,
+            position, shouldPlay)
+    }
 
     fun initializePlayer(
         context: Context,
@@ -94,6 +118,7 @@ class PlayerViewModel @Inject constructor(
         initialSeekPositionMs: Long? = null,
         startPlayback: Boolean = true
     ) {
+        connectionRecovery.stop()
         initializationJob?.cancel()
         remoteStartupJob?.cancel()
         initializationJob = viewModelScope.launch {
@@ -118,6 +143,7 @@ class PlayerViewModel @Inject constructor(
                 )
 
                 playerContext = context
+                val initializationBinding = mediaRepository.connectionBinding()
                 hasHandledPlaybackCompletion = false
                 val playerPreferences = com.jellycine.player.preferences.PlayerPreferences(context)
                 val resolvedPreferredAudioStreamIndex = preferredAudioStreamIndex
@@ -393,6 +419,7 @@ class PlayerViewModel @Inject constructor(
                     spatialAudioFormat = spatializationResult?.spatialFormat ?: "Stereo",
                     isHdrEnabled = isHdrPlayback
                 )
+                connectionRecovery.start(initializationBinding, mediaId)
                 if (primaryMediaSource?.isRemote == true && startPlayback) {
                     val expectedPlayer = exoPlayer
                     remoteStartupJob = viewModelScope.launch {
@@ -719,6 +746,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun releasePlayer() {
+        connectionRecovery.stop()
         initializationJob?.cancel()
         initializationJob = null
         remoteStartupJob?.cancel()
@@ -1086,6 +1114,10 @@ class PlayerViewModel @Inject constructor(
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
             hasRenderedFirstFrame = false
             val httpStatus = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+            if (httpStatus !in listOf(401, 403) &&
+                (error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                    error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT) &&
+                connectionRecovery.retryAfterNetworkError()) return
             Log.w(
                 "PlayerViewModel",
                 "Playback failed: ${error.errorCodeName}; cause=${error.cause?.javaClass?.simpleName}; status=$httpStatus"

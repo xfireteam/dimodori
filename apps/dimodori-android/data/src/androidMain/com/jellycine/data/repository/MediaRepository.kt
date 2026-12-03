@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import com.jellycine.data.DataModuleConfig
 import com.jellycine.data.download.OfflineSubtitleRequest
 import com.jellycine.data.download.offlineSubtitleRequests
@@ -38,6 +39,8 @@ import com.jellycine.data.model.toSearchQueries
 import com.jellycine.data.network.HttpStatusException
 import com.jellycine.data.network.DimodoriJson
 import com.jellycine.data.network.NetworkModule
+import com.jellycine.data.network.ConnectionBinding
+import com.jellycine.data.network.ServerConnectionManager
 import com.jellycine.data.network.ServerType
 import com.jellycine.data.network.trimTrailingSlash
 import com.jellycine.data.preferences.NetworkPreferences
@@ -53,6 +56,9 @@ import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.serialization.kotlinx.json.json
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -77,12 +83,15 @@ class MediaRepository(private val context: Context) {
         private val SERVER_URL_KEY = stringPreferencesKey("server_url")
         private val SERVER_TYPE_KEY = stringPreferencesKey("server_type")
         private val USER_ID_KEY = stringPreferencesKey("user_id")
+        private val IS_AUTHENTICATED_KEY = booleanPreferencesKey("is_authenticated")
         private val PROVIDER_KEYS = listOf("Imdb", "Tmdb", "Tvdb")
     }
 
     private val dataStore: DataStore<Preferences> = DataStoreProvider.getDataStore(context)
     private val networkPreferences = NetworkPreferences(context)
     private val secureSessionStore = SecureSessionStore(context)
+    private val connections = ServerConnectionManager.get(context)
+    private val connectionScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val tmdbApi by lazy { TmdbApi(createTmdbHttpClient()) }
     private val themerrDbApi by lazy { ThemerrDbApi(createTmdbHttpClient()) }
     private val themerrUrlCache = java.util.concurrent.ConcurrentHashMap<String, ThemerrCacheEntry>()
@@ -112,7 +121,8 @@ class MediaRepository(private val context: Context) {
         val serverType: ServerType?,
         val accessToken: String?,
         val userId: String,
-        val timeoutConfig: NetworkTimeoutConfig
+        val timeoutConfig: NetworkTimeoutConfig,
+        val logicalServerUrl: String = serverUrl
     )
 
     data class ItemDownloadRequest(
@@ -176,7 +186,7 @@ class MediaRepository(private val context: Context) {
         )
     }
 
-    private suspend fun getSessionConfig(): SessionConfig? {
+    private suspend fun getSessionConfig(resolveRoute: Boolean = true): SessionConfig? {
         val preferences = dataStore.data.first()
         val serverUrl = preferences[SERVER_URL_KEY] ?: return null
         val userId = preferences[USER_ID_KEY] ?: return null
@@ -186,22 +196,51 @@ class MediaRepository(private val context: Context) {
         }
         val accessToken = secureSessionStore.getToken(AuthSessionIds.buildServerId(serverUrl, userId))
             ?: preferences[LEGACY_ACCESS_TOKEN_KEY]
+        val binding = if (resolveRoute) connections.resolve(serverUrl, userId, serverType)
+            else ConnectionBinding(AuthSessionIds.buildServerId(serverUrl, userId), serverUrl)
+        // A pending probe must not apply a previous account's credentials after switching.
+        val latest = dataStore.data.first()
+        if (latest[SERVER_URL_KEY] != serverUrl || latest[USER_ID_KEY] != userId ||
+            (secureSessionStore.getToken(binding.accountKey) ?: latest[LEGACY_ACCESS_TOKEN_KEY]) != accessToken) {
+            throw CancellationException("La sesión cambió durante la reconexión.")
+        }
 
         return SessionConfig(
-            serverUrl = serverUrl,
+            serverUrl = binding.baseUrl,
             serverTypeRaw = serverTypeRaw,
             serverType = serverType,
             accessToken = accessToken,
             userId = userId,
-            timeoutConfig = networkPreferences.getTimeoutConfig()
+            timeoutConfig = networkPreferences.getTimeoutConfig(),
+            logicalServerUrl = serverUrl
         ).also {
             cachedSessionConfig = it
         }
     }
 
+    suspend fun connectionBinding(force: Boolean = false): ConnectionBinding? {
+        val preferences = dataStore.data.first()
+        val logical = preferences[SERVER_URL_KEY] ?: return null
+        val user = preferences[USER_ID_KEY] ?: return null
+        val type = preferences[SERVER_TYPE_KEY]?.let { runCatching { ServerType.valueOf(it) }.getOrNull() }
+        val result = connections.resolve(logical, user, type, force)
+        if (!isCurrentConnectionAccount(result.accountKey)) throw CancellationException("La cuenta cambió.")
+        return result
+    }
+
+    suspend fun isCurrentConnectionAccount(accountKey: String): Boolean {
+        val preferences = dataStore.data.first()
+        val logical = preferences[SERVER_URL_KEY] ?: return false
+        val user = preferences[USER_ID_KEY] ?: return false
+        return AuthSessionIds.buildServerId(logical, user) == accountKey &&
+            secureSessionStore.hasToken(accountKey) && preferences[IS_AUTHENTICATED_KEY] == true
+    }
+
     private suspend fun getApiSession(): ApiSession? {
         val config = getSessionConfig() ?: return null
         val newSessionKey = buildString {
+            append(config.logicalServerUrl)
+            append("|")
             append(config.serverUrl)
             append("|")
             append(config.serverTypeRaw ?: "")
@@ -235,7 +274,16 @@ class MediaRepository(private val context: Context) {
                 accessToken = config.accessToken,
                 serverType = config.serverType,
                 storageDir = context.filesDir,
-                timeoutConfig = config.timeoutConfig
+                timeoutConfig = config.timeoutConfig,
+                authScopeKey = AuthSessionIds.buildServerId(config.logicalServerUrl, config.userId),
+                onUnauthorized = {
+                    connectionScope.launch {
+                        AuthRepositoryProvider.getInstance(context).requestReauthentication(
+                            AuthSessionIds.buildServerId(config.logicalServerUrl, config.userId),
+                            config.accessToken
+                        )
+                    }
+                }
             )
 
             val session = ApiSession(
@@ -252,7 +300,7 @@ class MediaRepository(private val context: Context) {
     }
 
     private fun buildSnapshotKey(config: SessionConfig): String {
-        return "${trimTrailingSlash(config.serverUrl)}|${config.userId}"
+        return "${trimTrailingSlash(config.logicalServerUrl)}|${config.userId}"
     }
 
     fun getPersistedHomeSnapshot(): PersistedHomeSnapshot? {
@@ -262,7 +310,7 @@ class MediaRepository(private val context: Context) {
     suspend fun loadPersistedHomeSnapshot(
         maxAgeMs: Long? = null
     ): PersistedHomeSnapshot? {
-        val config = getSessionConfig() ?: return null
+        val config = getSessionConfig(resolveRoute = false) ?: return null
         return homeSnapshotStore.loadPersistedHomeSnapshot(
             expectedSnapshotKey = buildSnapshotKey(config),
             maxAgeMs = maxAgeMs
@@ -284,7 +332,7 @@ class MediaRepository(private val context: Context) {
         isAudioTranscodingAllowed: Boolean? = null,
         isSyncTranscodingAllowed: Boolean? = null
     ) {
-        val config = getSessionConfig() ?: return
+        val config = getSessionConfig(resolveRoute = false) ?: return
         homeSnapshotStore.persistHomeSnapshot(
             snapshotKey = buildSnapshotKey(config),
             featuredHomeItems = featuredHomeItems,
@@ -1049,7 +1097,7 @@ class MediaRepository(private val context: Context) {
             }
         }
 
-        val config = getSessionConfig()
+        val config = getSessionConfig(resolveRoute = false)
         val state = ImageAuthState(
             serverUrl = config?.serverUrl
         )
