@@ -7,3 +7,4 @@
 - [Continuidad LAN/WAN](connection-continuity-policy.md) — conservar la cuenta al cambiar de ruta; verificar identidad y migrar accesos antiguos sin adivinar servidores.
 - [Clips públicos](clips-discovery-scope.md) — descubrimiento de YouTube, no contenido poseído; aislar audio, propiedad y progreso del reproductor principal.
 - [Subtítulos del servidor](server-subtitle-scope.md) — cambios compartidos con confirmación y verificación; mantenerlos separados de las copias offline.
+- [Top semanal del servidor](weekly-top-scope.md) — evaluar un Top 10 sobre Bibliotecas con reproducciones de todos los usuarios, sin integrar todavía.
