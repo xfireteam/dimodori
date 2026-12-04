@@ -98,6 +98,10 @@ data class UserConfiguration(
 
 @Serializable
 data class UserPolicy(
+    @SerialName("EnableSubtitleManagement")
+    val enableSubtitleManagement: Boolean? = null,
+    @SerialName("EnableSubtitleDownloading")
+    val enableSubtitleDownloading: Boolean? = null,
     @SerialName("IsAdministrator")
     val isAdministrator: Boolean? = null,
     

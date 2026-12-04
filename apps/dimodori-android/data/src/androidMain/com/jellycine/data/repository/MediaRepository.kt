@@ -236,6 +236,47 @@ class MediaRepository(private val context: Context) {
             secureSessionStore.hasToken(accountKey) && preferences[IS_AUTHENTICATED_KEY] == true
     }
 
+    suspend fun openSubtitleManager(accountKey: String, itemId: String): SubtitleManager {
+        require(itemId.isNotBlank())
+        val captured = getSessionConfig(resolveRoute = false)
+            ?: throw SubtitleProblem("session")
+        if (AuthSessionIds.buildServerId(captured.logicalServerUrl, captured.userId) != accountKey ||
+            !isCurrentConnectionAccount(accountKey)) throw SubtitleProblem("session")
+        suspend fun <T> bound(block: suspend (MediaServerApi, String) -> T): T {
+            val current = getSessionConfig() ?: throw SubtitleProblem("session")
+            if (current.logicalServerUrl != captured.logicalServerUrl || current.userId != captured.userId ||
+                current.accessToken != captured.accessToken || !isCurrentConnectionAccount(accountKey)) {
+                throw SubtitleProblem("session")
+            }
+            val api = NetworkModule.createMediaServerApi(
+                baseUrl = current.serverUrl, accessToken = current.accessToken,
+                serverType = current.serverType, timeoutConfig = current.timeoutConfig,
+                authScopeKey = accountKey, allowConnectionRetry = false
+            )
+            val result = block(api, current.userId)
+            val after = getSessionConfig(resolveRoute = false) ?: throw SubtitleProblem("session")
+            if (after.logicalServerUrl != captured.logicalServerUrl || after.userId != captured.userId ||
+                after.accessToken != captured.accessToken || !isCurrentConnectionAccount(accountKey)) {
+                throw SubtitleProblem("session")
+            }
+            return result
+        }
+        fun <T> checked(response: com.jellycine.data.network.ApiResponse<T>): T {
+            if (!response.isSuccessful) {
+                throw HttpStatusException(response.code(), "Error de subtítulos HTTP ${response.code()}")
+            }
+            return response.body() ?: throw SubtitleProblem("response")
+        }
+        return SubtitleManager(object : SubtitleGateway {
+            override suspend fun policy() = bound { api, user -> checked(api.subtitleUser(user)).policy }
+            override suspend fun item() = bound { api, user -> checked(api.subtitleItem(user, itemId)) }
+            override suspend fun search(language: String) =
+                bound { api, _ -> checked(api.searchRemoteSubtitles(itemId, language)) }
+            override suspend fun add(id: String) = bound { api, _ -> checked(api.downloadRemoteSubtitle(itemId, id)) }
+            override suspend fun delete(index: Int) = bound { api, _ -> checked(api.deleteSubtitle(itemId, index)) }
+        }, captured.serverType in setOf(ServerType.EMBY, ServerType.JELLYFIN))
+    }
+
     private suspend fun getApiSession(): ApiSession? {
         val config = getSessionConfig() ?: return null
         val newSessionKey = buildString {

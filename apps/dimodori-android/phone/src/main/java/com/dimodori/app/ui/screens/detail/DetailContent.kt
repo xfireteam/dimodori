@@ -113,6 +113,8 @@ fun DetailContent(
     val userDataRefreshEvent by UserDataRefreshSignals.refreshEvent.collectAsState()
     val activeServerId by authRepository.getActiveServerId()
         .collectAsState(initial = authRepository.getActiveSessionSnapshot().activeServerId)
+    var subtitleRefresh by remember(item, activeServerId) { mutableStateOf<BaseItemDto?>(null) }
+    val trackItem = subtitleRefresh ?: item
     val screenWidthDp = containerWidthDp()
     val screenHeightDp = containerHeightDp()
     val isWidescreenLayout = isTabletLayout(screenWidthDp)
@@ -157,12 +159,12 @@ fun DetailContent(
     var logoResolved by remember { mutableStateOf(false) }
     var logoLookup by remember { mutableStateOf(true) }
     var logoLoadError by remember { mutableStateOf(false) }
-    val activeMediaSources = remember(item.id, item.mediaSources) {
-        item.activeDetailMediaSources()
+    val activeMediaSources = remember(trackItem.id, trackItem.mediaSources) {
+        trackItem.activeDetailMediaSources()
     }
-    val effectiveMediaStreams = remember(item.mediaStreams, activeMediaSources) {
+    val effectiveMediaStreams = remember(trackItem.mediaStreams, activeMediaSources) {
         val fromSources = activeMediaSources.flatMap { it.mediaStreams.orEmpty() }
-        if (fromSources.isNotEmpty()) fromSources else item.mediaStreams.orEmpty()
+        if (fromSources.isNotEmpty()) fromSources else trackItem.mediaStreams.orEmpty()
     }
     val savedAudioOption = remember(item.id, effectiveMediaStreams, trackSelectionSyncVersion) {
         val currentItemId = item.id ?: return@remember null
@@ -1149,6 +1151,12 @@ fun DetailContent(
                                 },
                                 onFavoriteClick = ::toggleFavorite
                             )
+                        }
+
+                        if (!isSeerDetail) {
+                            com.dimodori.app.ui.subtitles.ServerSubtitleEntry(item = trackItem) {
+                                subtitleRefresh = it
+                            }
                         }
 
                         if (!isWidescreenLayout && hasDescriptionContent) {

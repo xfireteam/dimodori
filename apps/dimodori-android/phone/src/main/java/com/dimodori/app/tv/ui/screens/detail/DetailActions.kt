@@ -6,6 +6,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
@@ -54,10 +56,11 @@ internal fun DetailHeroActions(
     onPlayClick: () -> Unit,
     onFavoriteClick: () -> Unit,
     onDownPressed: () -> Unit = {},
+    extraActions: @Composable () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Row(
-        modifier = modifier.padding(top = 6.dp),
+        modifier = modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -85,6 +88,7 @@ internal fun DetailHeroActions(
             onDownPressed = onDownPressed,
             onClick = onFavoriteClick
         )
+        extraActions()
     }
 }
 

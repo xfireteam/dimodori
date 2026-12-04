@@ -32,11 +32,35 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
 import io.ktor.http.URLBuilder
 import io.ktor.http.contentType
+import io.ktor.http.encodeURLPathPart
+import io.ktor.client.request.header
 
 internal class MediaServerApiClient(
     private val client: HttpClient,
     private val baseUrl: String
 ) : MediaServerApi {
+    override suspend fun subtitleUser(userId: String): ApiResponse<UserDto> =
+        execute(HttpMethod.Get, "Users/${userId.encodeURLPathPart()}", fresh = true)
+
+    override suspend fun subtitleItem(userId: String, itemId: String): ApiResponse<BaseItemDto> =
+        execute(
+            HttpMethod.Get, "Users/${userId.encodeURLPathPart()}/Items/${itemId.encodeURLPathPart()}",
+            queryParameters = listOf("Fields" to "MediaStreams,MediaSources"), fresh = true
+        )
+
+    override suspend fun searchRemoteSubtitles(itemId: String, language: String):
+        ApiResponse<List<com.jellycine.data.model.RemoteSubtitleInfo>> =
+        execute(HttpMethod.Get,
+            "Items/${itemId.encodeURLPathPart()}/RemoteSearch/Subtitles/${language.encodeURLPathPart()}",
+            fresh = true)
+
+    override suspend fun downloadRemoteSubtitle(itemId: String, subtitleId: String): ApiResponse<Unit> =
+        execute(HttpMethod.Post,
+            "Items/${itemId.encodeURLPathPart()}/RemoteSearch/Subtitles/${subtitleId.encodeURLPathPart()}",
+            fresh = true)
+
+    override suspend fun deleteSubtitle(itemId: String, index: Int): ApiResponse<Unit> =
+        execute(HttpMethod.Delete, "Videos/${itemId.encodeURLPathPart()}/Subtitles/$index", fresh = true)
 
     override suspend fun getPublicSystemInfo(): ApiResponse<ServerInfo> =
         get("System/Info/Public")
@@ -498,10 +522,15 @@ internal class MediaServerApiClient(
         method: HttpMethod,
         endpoint: String,
         requestBody: Any? = null,
-        queryParameters: List<Pair<String, Any?>> = emptyList()
+        queryParameters: List<Pair<String, Any?>> = emptyList(),
+        fresh: Boolean = false
     ): ApiResponse<T> {
         val response = client.request(endpoint) {
             this.method = method
+            if (fresh) {
+                header("Cache-Control", "no-cache, no-store")
+                parameter("_", currentTimeMillis())
+            }
             queryParameters.forEach { (name, value) ->
                 value?.let { parameter(name, it) }
             }

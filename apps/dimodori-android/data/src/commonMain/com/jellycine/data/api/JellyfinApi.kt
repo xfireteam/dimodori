@@ -21,6 +21,11 @@ import com.jellycine.data.model.UserDto
 import com.jellycine.data.network.ApiResponse
 
 interface MediaServerApi {
+    suspend fun subtitleUser(userId: String): ApiResponse<UserDto>
+    suspend fun subtitleItem(userId: String, itemId: String): ApiResponse<BaseItemDto>
+    suspend fun searchRemoteSubtitles(itemId: String, language: String): ApiResponse<List<com.jellycine.data.model.RemoteSubtitleInfo>>
+    suspend fun downloadRemoteSubtitle(itemId: String, subtitleId: String): ApiResponse<Unit>
+    suspend fun deleteSubtitle(itemId: String, index: Int): ApiResponse<Unit>
 
     suspend fun getPublicSystemInfo(): ApiResponse<ServerInfo>
 

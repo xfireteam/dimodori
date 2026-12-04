@@ -80,10 +80,9 @@ class CompatibleFixContracts(unittest.TestCase):
         self.assertIn('@SerialName("tvdb_id")', intro)
         self.assertNotIn("/v2/media", intro)
         repo = (DATA / "repository/MediaRepository.kt").read_text()
-        # Clips was approved separately after the corrections-only integration.
-        # Its public requests, bounds and player ownership are checked by check-clips.py.
-        for name in ("searchRemoteSubtitles(", "deleteSubtitle(", "DohDns"):
-            self.assertNotIn(name, repo)
+        # Clips and server subtitle management were approved separately afterwards.
+        # Their boundaries are now checked by check-clips.py / check-server-subtitles.py.
+        self.assertNotIn("DohDns", repo)
 
 
 def run_jvm_checks():

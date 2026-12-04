@@ -136,12 +136,14 @@ object NetworkModule {
         storageDir: File? = null,
         timeoutConfig: NetworkTimeoutConfig? = null,
         authScopeKey: String? = null,
-        onUnauthorized: (() -> Unit)? = null
+        onUnauthorized: (() -> Unit)? = null,
+        allowConnectionRetry: Boolean = true
     ): MediaServerApi {
         val baseUrlStd = trimTrailingSlash(baseUrl, trailingSlash = true)
         val endpointType = serverType ?: inferServerType(baseUrlStd)
         val resolvedTimeoutConfig = timeoutConfig ?: defaultTimeoutConfig()
         val cacheKey = buildString {
+            append(allowConnectionRetry)
             append(authScopeKey.orEmpty())
             append("|")
             append(trimTrailingSlash(baseUrlStd))
@@ -163,7 +165,8 @@ object NetworkModule {
             serverType = endpointType,
             storageDir = storageDir,
             timeoutConfig = resolvedTimeoutConfig,
-            onUnauthorized = onUnauthorized
+            onUnauthorized = onUnauthorized,
+            allowConnectionRetry = allowConnectionRetry
         )
         val httpClient = createHttpClient(
             baseUrl = baseUrlStd,
@@ -223,7 +226,8 @@ object NetworkModule {
         serverType: ServerType,
         storageDir: File? = null,
         timeoutConfig: NetworkTimeoutConfig,
-        onUnauthorized: (() -> Unit)? = null
+        onUnauthorized: (() -> Unit)? = null,
+        allowConnectionRetry: Boolean = true
     ): OkHttpClient {
         val dispatcher = Dispatcher().apply {
             maxRequests = 128
@@ -237,7 +241,7 @@ object NetworkModule {
             .writeTimeout(timeoutConfig.socketTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
             .dispatcher(dispatcher)
             .connectionPool(ConnectionPool(32, 5, TimeUnit.MINUTES))
-            .retryOnConnectionFailure(true)
+            .retryOnConnectionFailure(allowConnectionRetry)
         if (!accessToken.isNullOrBlank()) {
             // A redirect must not forward custom authentication headers to another host.
             builder.followRedirects(false).followSslRedirects(false)
