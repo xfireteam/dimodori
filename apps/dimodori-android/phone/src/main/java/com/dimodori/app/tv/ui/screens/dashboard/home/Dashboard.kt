@@ -1799,6 +1799,12 @@ fun Dashboard(
             }
         }
 
+        val weeklyTopState = com.dimodori.app.ui.weeklytop.rememberWeeklyTop(
+            accountKey = sessionSnapshot.activeServerId,
+            serverType = currentServerType,
+            enabled = isTabActive && selectedCategory == HomeCategory.HOME && isNetworkAvailable,
+        )
+
         if (!isNetworkAvailable) {
             Box(
                 modifier = Modifier.fillMaxSize()
@@ -1873,6 +1879,19 @@ fun Dashboard(
                             (nextUpQuery.isLoading && persistedNextUpItems.isNotEmpty())
                         )
 
+                if (selectedCategory == HomeCategory.HOME && isEmbyServer) {
+                    item(key = "weekly_top") {
+                        com.dimodori.app.ui.weeklytop.WeeklyTopSection(
+                            state = weeklyTopState, repository = mediaRepository,
+                            accountKey = sessionSnapshot.activeServerId.orEmpty(),
+                            onItemClick = onNavigateToDetail, isTv = true,
+                            initialFocusRequester = contentEntryFocusRequester,
+                            returnFocusRequester = if (featureCarouselEnabled) heroActionEntryFocusRequester else null,
+                            onReturnTargetChanged = onHomeReturnTargetChanged,
+                        )
+                    }
+                }
+
                 if (ShowMyMediaSection) {
                     item(key = "my_media_section") {
                         HomeMyMediaSection(
@@ -1881,8 +1900,8 @@ fun Dashboard(
                             error = if (homeMyMediaLibrariesQuery.isError) homeMyMediaLibrariesQuery.error else null,
                             mediaRepository = mediaRepository,
                             disablePosterEnhancers = disablePosterEnhancers,
-                            initialFocusRequester = if (ShowMyMediaSection) contentEntryFocusRequester else null,
-                            returnFocusRequester = if (ShowMyMediaSection) heroActionEntryFocusRequester else null,
+                            initialFocusRequester = if (ShowMyMediaSection && !weeklyTopState.hasItems) contentEntryFocusRequester else null,
+                            returnFocusRequester = if (ShowMyMediaSection && !weeklyTopState.hasItems) heroActionEntryFocusRequester else null,
                             onReturnTargetChanged = onHomeReturnTargetChanged,
                             onLibraryClick = { library ->
                                 val contentType = when (library.collectionType) {
@@ -1911,8 +1930,8 @@ fun Dashboard(
                                 items = ContinueWatchingItems,
                                 isLoading = continueWatchingQuery.isLoading && ContinueWatchingItems.isEmpty(),
                                 error = if (continueWatchingQuery.isError) continueWatchingQuery.error else null,
-                                initialFocusRequester = if (!ShowMyMediaSection) contentEntryFocusRequester else null,
-                                returnFocusRequester = if (!ShowMyMediaSection) heroActionEntryFocusRequester else null,
+                                initialFocusRequester = if (!ShowMyMediaSection && !weeklyTopState.hasItems) contentEntryFocusRequester else null,
+                                returnFocusRequester = if (!ShowMyMediaSection && !weeklyTopState.hasItems) heroActionEntryFocusRequester else null,
                                 onReturnTargetChanged = onHomeReturnTargetChanged,
                                 onItemClick = onNavigateToDetail
                             )
@@ -1926,7 +1945,7 @@ fun Dashboard(
                     sessionSnapshot.activeServerId != null && !recentMoviesQuery.data.isNullOrEmpty()
                 val recentTitlesOwnEntry = hasRecentSeriesCards || hasRecentMoviesCards
                 // Loading/error placeholders in earlier rows are not focus targets.
-                val earlierRowsHaveCards = MyMediaLibraries.isNotEmpty() ||
+                val earlierRowsHaveCards = weeklyTopState.hasItems || MyMediaLibraries.isNotEmpty() ||
                     (continueWatchingEnabled && ContinueWatchingItems.isNotEmpty())
 
                 if (selectedCategory == HomeCategory.HOME && sessionSnapshot.activeServerId != null) {
@@ -1977,8 +1996,8 @@ fun Dashboard(
                                 items = NextUpItems,
                                 isLoading = nextUpQuery.isLoading && NextUpItems.isEmpty(),
                                 error = if (nextUpQuery.isError) nextUpQuery.error else null,
-                                initialFocusRequester = if (!ShowMyMediaSection && !ShowContinueWatchingSection && !recentTitlesOwnEntry) contentEntryFocusRequester else null,
-                                returnFocusRequester = if (!ShowMyMediaSection && !ShowContinueWatchingSection && !recentTitlesOwnEntry) heroActionEntryFocusRequester else null,
+                                initialFocusRequester = if (!weeklyTopState.hasItems && !ShowMyMediaSection && !ShowContinueWatchingSection && !recentTitlesOwnEntry) contentEntryFocusRequester else null,
+                                returnFocusRequester = if (!weeklyTopState.hasItems && !ShowMyMediaSection && !ShowContinueWatchingSection && !recentTitlesOwnEntry) heroActionEntryFocusRequester else null,
                                 onReturnTargetChanged = onHomeReturnTargetChanged,
                                 onItemClick = onNavigateToDetail
                             )
@@ -2023,6 +2042,7 @@ fun Dashboard(
                                 disablePosterEnhancers = disablePosterEnhancers,
                                 initialFocusRequester = if (
                                     index == 0 &&
+                                    !weeklyTopState.hasItems &&
                                     !ShowMyMediaSection &&
                                     !ShowContinueWatchingSection &&
                                     !recentTitlesOwnEntry &&
@@ -2034,6 +2054,7 @@ fun Dashboard(
                                 },
                                 returnFocusRequester = if (
                                     index == 0 &&
+                                        !weeklyTopState.hasItems &&
                                         !ShowMyMediaSection &&
                                         !ShowContinueWatchingSection &&
                                         !recentTitlesOwnEntry &&

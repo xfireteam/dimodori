@@ -5,6 +5,35 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+export interface WeeklyTopInput {
+  /** @pattern ^[A-Za-z0-9-]{1,128}$ */
+  serverId: string;
+  /** @pattern ^[A-Za-z0-9-]{1,128}$ */
+  userId: string;
+}
+
+export interface WeeklyTopEntry {
+  /** @minLength 1 */
+  id: string;
+  /**
+     * @minimum 1
+     * @maximum 10
+     */
+  rank: number;
+}
+
+export interface WeeklyTop {
+  serverId: string;
+  from: string;
+  to: string;
+  generatedAt: string;
+  minimumPlaySeconds: number;
+  /** @maxItems 10 */
+  movies: WeeklyTopEntry[];
+  /** @maxItems 10 */
+  series: WeeklyTopEntry[];
+}
+
 export interface HealthStatus {
   status: string;
 }

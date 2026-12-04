@@ -1,0 +1,126 @@
+# Top 10 semanal de Emby
+
+## Comportamiento
+
+Dos filas sobre Bibliotecas en el Inicio móvil y Android TV:
+
+1. Top 10 películas de la semana.
+2. Top 10 series de la semana.
+
+Tarjetas numeradas que abren las fichas existentes. No cambia el orden restante,
+la identidad de la app, su versión, los motores, PiP, Clips ni las descargas.
+En TV se conserva el borde blanco sólo para películas/capítulos; las series
+tienen aumento de escala al enfocar, no un nuevo borde blanco.
+
+El período es una ventana móvil de 168 horas UTC. Se cuentan todos los usuarios
+presentes en Playback Reporting del servidor físico conectado, sin combinar
+servidores. Una sesión cuenta cuando alcanza 120 segundos efectivos, descontando
+PauseDuration. Las filas duplicadas del mismo usuario/título/inicio cuentan una
+vez. Un nuevo inicio en otro momento sí puede contar de nuevo: no son
+espectadores únicos ni necesariamente títulos terminados. Los capítulos se
+agrupan por SeriesId real, sumando las reproducciones de la serie.
+
+La fuente es exclusivamente el historial conservado por Playback Reporting.
+No reconstruye períodos borrados ni reproducciones offline nunca reportadas.
+La primera semana puede estar incompleta si no existe historial previo.
+No utiliza TMDB, contadores acumulados personales, datos simulados ni nombres
+de títulos como sustituto de identificadores del servidor.
+
+## Servicio y privacidad
+
+`POST /api/weekly-top` recibe serverId/userId y el token normal de la sesión
+en la cabecera X-Emby-Token. El servicio debe ser de confianza: recibe temporalmente
+la credencial de usuario para pedir a Emby los elementos que esa cuenta puede
+ver. El token no se guarda ni se registra. No aceptar un servicio ajeno.
+
+Antes de enviar credenciales se comprueba System/Info/Public contra la identidad
+configurada. Las URL de Emby salen sólo de configuración privada, nunca de una
+petición del cliente. No se siguen redirecciones. Emby autentica la consulta de
+usuario y las consultas de su biblioteca; un rechazo no devuelve un ranking vacío
+con éxito. La APK vuelve a cargar las fichas bajo su misma cuenta, descartando
+respuestas si cambian usuario, servidor, token o autenticación.
+
+Sólo el servidor intermedio conserva la credencial administrativa. Envía una
+consulta SELECT fija a `user_usage_stats/submit_custom_query`; no recibe SQL
+del cliente ni permite comandos de escritura. Los únicos datos del informe
+solicitados son ItemId, ItemType y conteo agregado. La respuesta pública contiene
+sólo IDs autorizados, posiciones y fechas, sin nombres de usuarios, dispositivos,
+direcciones, tokens o conteos individuales.
+
+El agregado se comparte en memoria durante cinco minutos; los permisos se
+consultan de nuevo por petición. Los candidatos se filtran antes de limitar a
+diez: no se publican las posiciones de títulos restringidos. Se muestran hasta
+diez títulos, sin rellenar listas pequeñas. Límite de 2000 títulos históricos
+distintos por ventana: si se supera, falla explícitamente en lugar de devolver
+un Top incompleto. Consultas y respuestas tienen límites de tiempo y tamaño,
+con concurrencia y frecuencia acotadas.
+
+La app refresca al volver al primer plano, al cambiar cuenta/conectividad y
+cada cinco minutos mientras Inicio está activo. No persiste rankings en disco.
+Si falla la consulta aparece un mensaje y Reintentar, sin sustituirlo por otro
+servidor ni modificar las demás filas.
+
+## Configuración necesaria para activar datos reales
+
+En los secretos del **servicio API**, añadir `DIMODORI_WEEKLY_TOP_SERVERS`, un
+array JSON de entradas con estas claves:
+
+- `serverId`: Id exacto de `System/Info/Public` de Emby.
+- `url`: URL base de ese servidor, incluyendo `/emby` si corresponde.
+- `apiKey`: credencial administrativa autorizada para Playback Reporting.
+
+No poner ese JSON ni la credencial en Git, Gradle, Codemagic, una variable pública
+del frontend o la APK. Usar HTTPS hacia Emby siempre que esté disponible; una URL
+HTTP explícita en este secreto envía credenciales por ese transporte y requiere
+una red de confianza. Configurar cada servidor por separado. Reiniciar el
+servicio después de actualizar los secretos y publicar sólo con autorización.
+
+Android obtiene `/api/weekly-top` de la misma base HTTPS configurada mediante
+`DIMODORI_CONFIG_URL` / `SERVER_SELECTOR_CONFIG_URL`. No se introduce una URL
+de producción inventada ni una dirección de desarrollo en el código.
+El servidor publicado debe incluir la nueva ruta antes de distribuir la APK.
+Configurar sólo el servicio de desarrollo no actualiza el publicado.
+
+## Verificación reproducible
+
+Desde la raíz:
+
+```sh
+pnpm --filter @workspace/api-spec run codegen
+pnpm --filter @workspace/api-server run typecheck
+pnpm --filter @workspace/api-server exec esbuild src/lib/weekly-top.test.ts \
+  --bundle --platform=node --format=esm --outfile=/tmp/dimodori-weekly-top-tests.mjs
+node --test /tmp/dimodori-weekly-top-tests.mjs
+pnpm --filter @workspace/api-server exec esbuild src/lib/weekly-top.ts \
+  --bundle --platform=node --format=esm --outfile=/tmp/dimodori-weekly-top-logic.mjs
+python apps/dimodori-android/scripts/check-weekly-top.py
+```
+
+Los dobles HTTP de prueba son inertes: no consultan servidores ni claves reales.
+El script ejecuta el SELECT real en SQLite en memoria para comprobar fechas UTC,
+límites, todos los usuarios, pausas, umbral y duplicados; comprueba además el
+contrato de integración Android. No sustituye una compilación ni un ensayo
+de la interfaz en dispositivo.
+
+La compilación offline de `:phone:compileDebugKotlin` se intentó y quedó bloqueada
+antes de compilar por la ausencia del complemento `com.android.application:9.2.1`
+en la caché. El parser de los cinco archivos Kotlin modificados pasó; no prueba
+resolución de tipos Android. No se generó APK ni se verificó la interfaz nativa.
+
+Pasaron 11 pruebas de lógica/servicio con dobles HTTP, 8 pruebas SQL/contratos
+y el typecheck TypeScript. El servicio reiniciado respondió 200 al healthcheck,
+400 a una petición inválida y 503 explícito con configuración ausente. Pasaron
+también las regresiones existentes de novedades, continuidad LAN/WAN, bordes de
+foco, selectores de pistas y PiP. No se usaron informes ni credenciales reales.
+
+Antes de distribuir, verificar con un Emby real y un usuario restringido: que
+Emby rechace credenciales de otro usuario al consultar su biblioteca, que el
+plugin conserve el esquema esperado, que no aparezcan títulos sin permisos y
+que el ranking coincida con los informes. Comprobar apertura de fichas, foco y
+regreso con mando SHIELD Android 11, móvil, cambio LAN/WAN, sin datos, menos de
+diez títulos, errores de plugin y cambio de cuenta durante la carga.
+
+Referencias de compatibilidad:
+- https://github.com/faush01/playback_reporting/blob/develop/playback_reporting/Api/UserActivityAPI.cs
+- https://github.com/faush01/playback_reporting/blob/develop/playback_reporting/Data/ActivityRepository.cs
+- https://dev.emby.media/reference/RestAPI/UserService/getUsersById.html

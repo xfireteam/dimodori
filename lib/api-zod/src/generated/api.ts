@@ -9,6 +9,55 @@ import * as zod from 'zod';
 
 
 /**
+ * @summary Weekly Emby movies and series visible to the authenticated user
+ */
+export const getWeeklyTopHeaderXEmbyTokenMax = 4096;
+
+
+
+export const GetWeeklyTopHeader = zod.object({
+  "X-Emby-Token": zod.string().min(1).max(getWeeklyTopHeaderXEmbyTokenMax)
+})
+
+export const getWeeklyTopBodyServerIdRegExp = new RegExp('^[A-Za-z0-9-]{1,128}$');
+export const getWeeklyTopBodyUserIdRegExp = new RegExp('^[A-Za-z0-9-]{1,128}$');
+
+
+export const GetWeeklyTopBody = zod.object({
+  "serverId": zod.string().regex(getWeeklyTopBodyServerIdRegExp),
+  "userId": zod.string().regex(getWeeklyTopBodyUserIdRegExp)
+})
+
+
+export const getWeeklyTopResponseMoviesItemRankMax = 10;
+
+export const getWeeklyTopResponseMoviesMax = 10;
+
+
+export const getWeeklyTopResponseSeriesItemRankMax = 10;
+
+export const getWeeklyTopResponseSeriesMax = 10;
+
+
+
+export const GetWeeklyTopResponse = zod.object({
+  "serverId": zod.string(),
+  "from": zod.coerce.date(),
+  "to": zod.coerce.date(),
+  "generatedAt": zod.coerce.date(),
+  "minimumPlaySeconds": zod.number().int(),
+  "movies": zod.array(zod.object({
+  "id": zod.string().min(1),
+  "rank": zod.number().int().min(1).max(getWeeklyTopResponseMoviesItemRankMax)
+})).max(getWeeklyTopResponseMoviesMax),
+  "series": zod.array(zod.object({
+  "id": zod.string().min(1),
+  "rank": zod.number().int().min(1).max(getWeeklyTopResponseSeriesItemRankMax)
+})).max(getWeeklyTopResponseSeriesMax)
+})
+
+
+/**
  * Returns server health status
  * @summary Health check
  */

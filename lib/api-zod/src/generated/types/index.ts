@@ -9,3 +9,6 @@
 export * from './healthStatus';
 export * from './serverSelectorConfig';
 export * from './serverSelectorConfigUpdate';
+export * from './weeklyTop';
+export * from './weeklyTopEntry';
+export * from './weeklyTopInput';

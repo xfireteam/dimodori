@@ -22,7 +22,9 @@ import type {
 import type {
   HealthStatus,
   ServerSelectorConfig,
-  ServerSelectorConfigUpdate
+  ServerSelectorConfigUpdate,
+  WeeklyTop,
+  WeeklyTopInput
 } from './api.schemas';
 
 import { customFetch } from '../custom-fetch';
@@ -51,6 +53,94 @@ const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKe
   }
   return result;
 };
+
+export const getGetWeeklyTopUrl = () => {
+
+
+
+
+  return `/api/weekly-top`
+}
+
+/**
+ * @summary Weekly Emby movies and series visible to the authenticated user
+ */
+export const getWeeklyTop = async (weeklyTopInput: WeeklyTopInput, options?: Parameters<typeof customFetch>[1]): Promise<WeeklyTop> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<WeeklyTop>(getGetWeeklyTopUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(weeklyTopInput)
+  }
+);}
+
+
+
+
+
+export const getGetWeeklyTopMutationKey = () => ['getWeeklyTop'] as const;
+
+export const getGetWeeklyTopMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof getWeeklyTop>>, TError,GetWeeklyTopMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof getWeeklyTop>>, TError,GetWeeklyTopMutationVariables, TContext> => {
+
+const mutationKey = getGetWeeklyTopMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof getWeeklyTop>>, GetWeeklyTopMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  getWeeklyTop(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type GetWeeklyTopMutationResult = NonNullable<Awaited<ReturnType<typeof getWeeklyTop>>>
+    export type GetWeeklyTopMutationBody = BodyType<WeeklyTopInput>
+    export type GetWeeklyTopMutationError = ErrorType<void>
+    export type GetWeeklyTopMutationVariables = {data: BodyType<WeeklyTopInput>}
+
+    /**
+ * @summary Weekly Emby movies and series visible to the authenticated user
+ */
+export const useGetWeeklyTop = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof getWeeklyTop>>, TError,GetWeeklyTopMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof getWeeklyTop>>,
+        TError,
+        GetWeeklyTopMutationVariables,
+        TContext
+      > => {
+      return useMutation(getGetWeeklyTopMutationOptions(options));
+    }
 
 export const getHealthCheckUrl = () => {
 
