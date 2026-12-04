@@ -9,6 +9,8 @@ conectado. Primero pidió evaluar la posibilidad; después autorizó desarrollar
 la integración.
 El usuario confirmó que Playback Reporting está instalado en Emby y eligió
 dos Top 10 separados: películas y series.
+El Top corresponde al servidor seleccionado en la app: al cambiar de servidor,
+cambia el ranking. No se suman reproducciones de distintos servidores.
 
 **Why:** El usuario definió ese alcance y autorizó la integración tras la evaluación.
 
