@@ -78,6 +78,10 @@ class PlayerPipController(private val activity: ComponentActivity) {
                 IntentFilter().apply {
                     addAction(ACTION_PLAY)
                     addAction(ACTION_PAUSE)
+                    // Remote actions carry a session-specific URI. An action-only
+                    // filter rejects intents with data, so neither button reaches us.
+                    addDataScheme("dimodori")
+                    addDataAuthority("pip", null)
                 },
                 ContextCompat.RECEIVER_NOT_EXPORTED,
             )

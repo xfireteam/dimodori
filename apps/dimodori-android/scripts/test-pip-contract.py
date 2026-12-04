@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """SDK-free wiring checks; these do not execute the Android player/window."""
 from pathlib import Path
+import re
 import unittest
+from urllib.parse import urlparse
 import xml.etree.ElementTree as ET
 
 
@@ -80,6 +82,34 @@ class PipContractTests(unittest.TestCase):
         self.assertIn("playerPip.onModeChanged(inPip)", activity)
         self.assertIn("playerPip.onUiTransition(pipState.isTransitioningToPip)", activity)
         self.assertIn("TvLaunchRouter.isTelevision(this)", activity)
+
+    def test_remote_action_uri_matches_receiver_data_filter(self):
+        controller = self.read("ui/playerpip/PlayerPipController.kt")
+        registration = controller.split("IntentFilter().apply {", 1)[1].split(
+            "ContextCompat.RECEIVER_NOT_EXPORTED", 1
+        )[0]
+        action = controller.split("private fun playPauseAction()", 1)[1]
+        uri = urlparse(re.search(r'Uri\.parse\("([^"]+)"\)', action).group(1))
+        # Android rejects a data-bearing Intent when its filter has no data
+        # schemes, even if the action matches. Check the actual producer/filter.
+        self.assertIn(f'addDataScheme("{uri.scheme}")', registration)
+        self.assertIn(f'addDataAuthority("{uri.netloc}", null)', registration)
+        for name in ("ACTION_PLAY", "ACTION_PAUSE"):
+            self.assertIn(f"addAction({name})", registration)
+        self.assertIn("getIntExtra(EXTRA_SESSION, -1) != sessionId", controller)
+        self.assertIn('dimodori://pip/$sessionId/$action', action)
+
+    def test_remote_actions_reach_both_existing_engine_callbacks(self):
+        binding = self.read("ui/screens/player/PlayerPipBinding.kt")
+        model = self.read("ui/screens/player/PlayerViewModel.kt")
+        self.assertIn("onPause = viewModel::pause", binding)
+        self.assertIn("onPlay = viewModel::play", binding)
+        pause = model.split("fun pause() {", 1)[1].split("\n    fun ", 1)[0]
+        play = model.split("fun play() {", 1)[1].split("\n    fun ", 1)[0]
+        for engine in ("exoPlayer", "mpvPlayer"):
+            self.assertIn(f"{engine}?.pause()", pause)
+            self.assertIn(f"{engine}?.play()", play)
+        self.assertIn("playWhenReady = false", pause)
 
     def test_final_progress_snapshotted_before_player_release(self):
         reporter = self.read("ui/screens/player/PlayerPlaybackReporter.kt")

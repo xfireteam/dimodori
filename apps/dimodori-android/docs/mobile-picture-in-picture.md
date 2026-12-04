@@ -132,3 +132,25 @@ no sustituir esta matriz por las comprobaciones de fuente o del parser.
 Referencias:
 - https://developer.android.com/develop/ui/views/picture-in-picture
 - https://developer.android.com/develop/ui/compose/system/picture-in-picture
+
+### Corrección de las órdenes de pausa y reproducción
+
+Las acciones PiP llevan una URI `dimodori://pip/...` para distinguir sesiones.
+El receptor debe aceptar tanto las acciones como el esquema y la autoridad de
+esa URI: un filtro que declara sólo acciones no recibe esos mensajes con datos.
+Se mantiene el receptor privado, el PendingIntent inmutable y la validación de
+sesión. Los callbacks siguen usando `pause()`/`play()` del mismo reproductor,
+tanto ExoPlayer como MPV; no se cambia el comportamiento de cierre ni el progreso.
+
+El contrato de fuente comprueba la coincidencia de URI/filtro y la conexión a
+ambos motores. Se añadió una prueba instrumentada que envía PendingIntents de
+pausa/reproducción y rechaza sesiones anteriores. Esa prueba necesita Android;
+no equivale a una comprobación de vídeo real ni se da por ejecutada sin dispositivo.
+
+Verificación de esta corrección: pasaron 10 contratos de fuente, 28 comprobaciones
+JVM de la política PiP y el parser Kotlin de los dos archivos Kotlin modificados.
+El nuevo contrato falla al retirar el filtro de datos, reproduciendo la regresión
+en la comprobación de fuente. La compilación offline de aplicación y pruebas se
+intentó, pero se detuvo antes de compilar porque el complemento Android Gradle
+`com.android.application:9.2.1` no está disponible en la caché del entorno.
+No se generó APK ni se ejecutó la prueba instrumentada.
