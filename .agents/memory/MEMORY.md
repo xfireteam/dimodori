@@ -5,3 +5,4 @@
 - [TV remote input](tv-remote-menu-input.md) — own full presses before focus transfer; preserve open-keyboard navigation when adding editor controls.
 - [TV white focus outline](tv-focus-outline-scope.md) — the user limited the white focus border to movie and episode cards, not series or other controls.
 - [Continuidad LAN/WAN](connection-continuity-policy.md) — conservar la cuenta al cambiar de ruta; verificar identidad y migrar accesos antiguos sin adivinar servidores.
+- [Clips públicos](clips-discovery-scope.md) — descubrimiento de YouTube, no contenido poseído; aislar audio, propiedad y progreso del reproductor principal.

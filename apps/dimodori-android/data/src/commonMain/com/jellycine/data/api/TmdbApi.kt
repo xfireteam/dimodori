@@ -6,6 +6,7 @@ import com.jellycine.data.model.TmdbImagesResponse
 import com.jellycine.data.model.TmdbVideosResponse
 import com.jellycine.data.model.toMediaExtras
 import com.jellycine.data.model.toRawVideos
+import com.jellycine.data.model.toClipTitle
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.get
@@ -94,6 +95,27 @@ internal class TmdbApi(
             .toRawVideos()
             .toMediaExtras()
     }.getOrDefault(emptyList())
+
+    /** Explicit pages: no shared random-page state across accounts or filter changes. */
+    suspend fun clipsPage(
+        page: Int, filters: com.jellycine.data.model.ClipFeedFilters
+    ): List<com.jellycine.data.model.ClipFeedItem> {
+        require(page in 1..10)
+        val type = filters.mediaType.takeIf { it in setOf("movie", "tv") } ?: "all"
+        val window = if (filters.window == "day") "day" else "week"
+        val response = client.get("https://api.themoviedb.org/3/trending/$type/$window") {
+            parameter("api_key", apiKey)
+            parameter("page", page)
+            parameter("language", filters.language.takeIf {
+                it.matches(Regex("[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*"))
+            } ?: "es-ES")
+        }
+        check(response.status.value in 200..299) { "TMDB no está disponible." }
+        return response.body<com.jellycine.data.model.TmdbClipResponse>().results
+            .mapNotNull { it.toClipTitle(filters) }
+            .distinctBy { it.mediaType to it.tmdbId }
+            .take(6)
+    }
 
     private companion object {
         private const val TMDB_API_KEY = "4219e299c89411838049ab0dab19ebd5"

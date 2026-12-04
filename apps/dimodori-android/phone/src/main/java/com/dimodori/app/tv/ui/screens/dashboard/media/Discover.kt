@@ -96,6 +96,8 @@ fun Discover(
     val sessionSnapshot by authRepository.observeActiveSession()
         .collectAsState(initial = authRepository.getActiveSessionSnapshot())
     val username = sessionSnapshot.username
+    var showingClips by rememberSaveable(sessionSnapshot.activeServerId) { mutableStateOf(false) }
+    var restoreClipFocus by remember(sessionSnapshot.activeServerId) { mutableStateOf(false) }
     val fallbackHeaderTitle = stringResource(R.string.dashboard_discover)
     val greetingName = username?.trim()?.takeIf { it.isNotEmpty() }
     val headerTitle = if (greetingName != null) {
@@ -142,6 +144,14 @@ fun Discover(
         refresh()
     }
 
+    if (showingClips) {
+        com.dimodori.app.ui.clips.ClipsScreen(
+            sessionKey = sessionSnapshot.activeServerId, isTv = true,
+            onBack = { showingClips = false; restoreClipFocus = true }
+        )
+        return
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -151,6 +161,9 @@ fun Discover(
         val hasAnySections = sections.isNotEmpty() || watchedSections.isNotEmpty()
 
         Column(modifier = Modifier.fillMaxSize()) {
+            com.dimodori.app.ui.clips.ClipsEntry(
+                focusOnAppearance = restoreClipFocus, onClick = { showingClips = true }
+            )
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()

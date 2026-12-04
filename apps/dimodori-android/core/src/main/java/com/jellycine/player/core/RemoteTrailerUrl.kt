@@ -3,6 +3,10 @@ package com.jellycine.player.core
 import androidx.media3.common.MimeTypes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.asContextElement
+import kotlin.coroutines.coroutineContext
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -37,6 +41,7 @@ object RemoteTrailerUrl {
         "announcement", "sneak peek", "behind the scene", "deleted scene"
     )
     private val audioUrlCache = ConcurrentHashMap<String, CachedAudio>()
+    private val clipDeadline = ThreadLocal<Long?>()
 
     private data class CachedAudio(val url: String, val timestampMs: Long)
 
@@ -135,6 +140,36 @@ object RemoteTrailerUrl {
         audioUrlCache[trimmedQuery] = CachedAudio(audioUrl, System.currentTimeMillis())
         audioUrl
     }
+
+    /** Bounded search only; stream resolution is deferred until this clip is visible. */
+    suspend fun searchShortClipKeys(title: String): List<String> = withContext(
+        Dispatchers.IO + clipDeadline.asContextElement(System.nanoTime() + TimeUnit.SECONDS.toNanos(15))
+    ) {
+        if (title.isBlank()) return@withContext emptyList()
+        initExtractor()
+        val keys = linkedSetOf<String>()
+        for (suffix in listOf("scene shorts", "clip shorts")) {
+            coroutineContext.ensureActive()
+            try {
+                val items = ServiceList.YouTube.getSearchExtractor("$title $suffix")
+                    .apply { fetchPage() }.initialPage.items.filterIsInstance<StreamInfoItem>()
+                for (item in items.take(12)) {
+                    shortClipKey(title, item.name, item.duration, item.url)?.let(keys::add)
+                    if (keys.size >= 2) break
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            }
+            if (keys.isNotEmpty()) break
+        }
+        coroutineContext.ensureActive()
+        keys.toList()
+    }
+
+    /** Per-call budget applies only to clips; existing trailer/theme behaviour is unchanged. */
+    suspend fun resolveClip(url: String, maxHeight: Int): RemoteTrailerStream = withContext(
+        Dispatchers.IO + clipDeadline.asContextElement(System.nanoTime() + TimeUnit.SECONDS.toNanos(20))
+    ) { resolve(url, maxHeight) }
 
     private fun normalizeForMatch(value: String): String =
         value.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
@@ -268,7 +303,13 @@ object RemoteTrailerUrl {
                 }
                 .build()
 
-            client.newCall(okhttpRequest).execute().use { response ->
+            val call = client.newCall(okhttpRequest)
+            clipDeadline.get()?.let { deadline ->
+                val remaining = deadline - System.nanoTime()
+                if (remaining <= 0) throw java.io.InterruptedIOException("Se agotó el tiempo de Clips.")
+                call.timeout().timeout(minOf(remaining, TimeUnit.SECONDS.toNanos(10)), TimeUnit.NANOSECONDS)
+            }
+            call.execute().use { response ->
                 return Response(
                     response.code,
                     response.message,

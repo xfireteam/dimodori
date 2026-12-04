@@ -70,6 +70,10 @@ de identificación de la respuesta, sin cambiar los controles de saltar intro.
 
 ## Cambios deliberadamente excluidos
 
+Esta lista documenta la primera fase de sólo correcciones. La incorporación
+posterior de Clips fue aprobada por separado y se describe en [Clips](clips.md);
+no implica habilitar automáticamente los demás puntos de esta lista.
+
 - Clips, sus preferencias y la reorganización de navegación relacionada.
 - Administración de subtítulos remotos y nuevos permisos para modificar el servidor.
 - Descubrimiento de servidores de la red.

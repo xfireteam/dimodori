@@ -136,6 +136,7 @@ fun Discover(
         fallbackHeaderTitle
     }
     val activeServerId = sessionSnapshot.activeServerId
+    var showingClips by rememberSaveable(activeServerId) { mutableStateOf(false) }
     val seerrConnected = remember(activeServerId) {
         activeServerId?.let { seerrRepository.getSavedConnectionInfo(it)?.isVerified == true } ?: false
     }
@@ -232,6 +233,13 @@ fun Discover(
         }
     }
 
+    if (showingClips) {
+        com.dimodori.app.ui.clips.ClipsScreen(
+            sessionKey = activeServerId, isTv = false, onBack = { showingClips = false }
+        )
+        return
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -242,6 +250,7 @@ fun Discover(
         val showStaticHeader = sections.isEmpty() && watchedSections.isEmpty()
 
         Column(modifier = Modifier.fillMaxSize()) {
+            com.dimodori.app.ui.clips.ClipsEntry(onClick = { showingClips = true })
             if (feed == DiscoverFeed.AWARDS) {
                 AwardsCompactHeader(
                     title = awardsHeaderTitle
@@ -371,7 +380,7 @@ fun Discover(
                         listState.animateScrollToItem(0)
                     }
                 },
-                modifier = Modifier.align(Alignment.TopStart)
+                modifier = Modifier.align(Alignment.TopStart).padding(top = 84.dp)
             )
         }
     }

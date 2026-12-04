@@ -73,14 +73,16 @@ class CompatibleFixContracts(unittest.TestCase):
         # No racing background fetch when starting an offline video.
         self.assertNotIn("ensureOfflineSubtitles", vm)
 
-    def test_intro_api_updated_without_new_features(self):
+    def test_intro_api_updated_without_unapproved_network_features(self):
         intro = (DATA / "repository/TheIntroDbClient.kt").read_text()
         self.assertIn("/v4/media?tmdb_id=", intro)
         self.assertIn("&mapping=default", intro)
         self.assertIn('@SerialName("tvdb_id")', intro)
         self.assertNotIn("/v2/media", intro)
         repo = (DATA / "repository/MediaRepository.kt").read_text()
-        for name in ("searchRemoteSubtitles(", "deleteSubtitle(", "getTrendingClips(", "DohDns"):
+        # Clips was approved separately after the corrections-only integration.
+        # Its public requests, bounds and player ownership are checked by check-clips.py.
+        for name in ("searchRemoteSubtitles(", "deleteSubtitle(", "DohDns"):
             self.assertNotIn(name, repo)
 
 

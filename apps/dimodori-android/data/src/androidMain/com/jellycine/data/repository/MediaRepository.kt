@@ -2450,6 +2450,17 @@ class MediaRepository(private val context: Context) {
     private fun string(resId: Int, vararg formatArgs: Any): String =
         context.getString(resId, *formatArgs)
 
+    /** Public feed: never requires a media-server route or sends a media-server token. */
+    suspend fun getTrendingClips(
+        page: Int, filters: com.jellycine.data.model.ClipFeedFilters
+    ): List<com.jellycine.data.model.ClipFeedItem> = withContext(Dispatchers.IO) {
+        if (!NetworkModule.isInternetAvailable(context)) {
+            throw java.io.IOException("Clips necesita conexión a Internet.")
+        }
+        withTimeoutOrNull(20_000) { tmdbApi.clipsPage(page, filters) }
+            ?: throw java.io.IOException("TMDB no respondió a tiempo.")
+    }
+
     private fun createTmdbHttpClient(): HttpClient {
         val timeouts = networkPreferences.getTimeoutConfig()
         val okHttpClient = OkHttpClient.Builder()
