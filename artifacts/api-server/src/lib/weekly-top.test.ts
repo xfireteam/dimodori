@@ -22,6 +22,7 @@ const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), {
 type FakeOptions = {
   identity?: string; authStatus?: number; userId?: string; disabled?: boolean;
   pluginStatus?: number; malformedReport?: boolean; visible?: string[]; wrongCatalog?: boolean;
+  sessions?: unknown;
 };
 function fixture(options: FakeOptions = {}) {
   const calls: { path: string; token: string | null }[] = [];
@@ -35,6 +36,12 @@ function fixture(options: FakeOptions = {}) {
     if (path === "System/Info/Public") {
       assert.equal(token, null);
       return json({ Id: options.identity ?? "server1" });
+    }
+    if (path === "Sessions") {
+      assert.ok(token === "test-user" || token === "second-user-token");
+      assert.equal(url.search, "");
+      assert.equal(new Headers(init?.headers).get("X-Emby-Authorization"), null);
+      return json(options.sessions ?? [{ UserId: "user1" }], options.authStatus ?? 200);
     }
     if (path === "Users/user1") {
       assert.ok(token === "test-user" || token === "second-user-token");
@@ -178,8 +185,51 @@ test("disabled, invalid and mismatched accounts cannot fetch global statistics",
   for (const options of [{ authStatus: 401 }, { authStatus: 403 }, { userId: "other" }, { disabled: true }]) {
     const f = fixture(options);
     await assert.rejects(new WeeklyTopService(f.fetcher).get(server, "test-user", "user1"), TopError);
-    assert.equal(f.calls.length, 2);
+    assert.ok(f.calls.length <= 3);
+    assert.ok(!f.calls.some(c => c.path.includes("submit_custom_query")));
   }
+});
+
+test("a real token cannot select another user's account even when Emby exposes user profiles", async () => {
+  const f = fixture();
+  await assert.rejects(new WeeklyTopService(f.fetcher).get(server, "test-user", "other"),
+    (e: TopError) => e.status === 403 && e.code === "account_mismatch");
+  assert.deepEqual(f.calls.map(c => c.path), ["System/Info/Public", "Sessions"]);
+});
+
+test("ambiguous, shared or missing session identity fails before user profiles or reports", async () => {
+  for (const sessions of [
+    [], {}, [{ UserId: "user1" }, { UserId: "other" }],
+    [{ UserId: "user1", AdditionalUsers: [{ UserId: "other" }] }],
+    [{ UserId: "user1", AdditionalUsers: {} }], [{ UserId: "../invalid" }],
+    Array.from({ length: 257 }, () => ({ UserId: "user1" })),
+  ]) {
+    const f = fixture({ sessions });
+    await assert.rejects(new WeeklyTopService(f.fetcher).get(server, "test-user", "user1"),
+      (e: TopError) => e.status === 502 && e.code.startsWith("session_identity_"));
+    assert.deepEqual(f.calls.map(c => c.path), ["System/Info/Public", "Sessions"]);
+  }
+});
+
+test("anonymous discovery sessions are ignored but can never establish a user identity", async () => {
+  const anonymous = [{ AdditionalUsers: [] }, { UserId: null }, { UserId: "" }];
+  const f = fixture({ sessions: [{ UserId: "user1" }, ...anonymous] });
+  const top = await new WeeklyTopService(f.fetcher, () => now).get(server, "test-user", "user1");
+  assert.equal(top.movies.length, 1);
+  const noUser = fixture({ sessions: anonymous });
+  await assert.rejects(new WeeklyTopService(noUser.fetcher).get(server, "test-user", "user1"),
+    (e: TopError) => e.code === "session_identity_unavailable");
+});
+
+test("multiple sessions of the same user are allowed but never cached as authorization", async () => {
+  const sessions = [{ UserId: "user1" }, { UserId: "user1", AdditionalUsers: [] }];
+  const f = fixture({ sessions });
+  const service = new WeeklyTopService(f.fetcher, () => now);
+  await service.get(server, "test-user", "user1");
+  sessions.push({ UserId: "other" });
+  await assert.rejects(service.get(server, "test-user", "user1"),
+    (e: TopError) => e.code === "session_identity_ambiguous");
+  assert.equal(f.calls.filter(c => c.path.includes("submit_custom_query")).length, 1);
 });
 
 test("report or metadata failures are explicit and are never an empty successful ranking", async () => {

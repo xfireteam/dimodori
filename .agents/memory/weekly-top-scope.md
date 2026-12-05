@@ -29,3 +29,15 @@ coincidentes; usar sólo ese Id mezclaría historiales de instalaciones distinta
 instalación configurada, además de comprobar el Id esperado. Respetar las parejas
 local/pública explícitas del selector. No cambiar los Id de Emby ni reinterpretar
 automáticamente cuentas o rutas de conexión por esta coincidencia.
+
+Una respuesta correcta al consultar un perfil de Emby no demuestra que el
+token pertenezca a esa cuenta.
+
+**Why:** Una prueba autorizada con una cuenta normal permitió consultar el
+Top indicando el Id de otra cuenta. El servidor aceptó consultar ese perfil,
+de modo que comprobar sólo que el perfil devuelto coincida no autentica al dueño.
+
+**How to apply:** Vincular la identidad al ámbito autenticado del token, no a
+identificadores aportados por el cliente. Rechazar ámbitos multiusuario o sin
+identidad verificable, incluso si eso deja el Top temporalmente no disponible;
+no elegir una sesión conveniente ni usar la clave administrativa como sustituto.

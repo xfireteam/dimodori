@@ -214,11 +214,48 @@ export class WeeklyTopService {
     try { return await work; } finally { this.pending.delete(key); }
   }
 
+  private async verifySessionOwner(server: Server, token: string, userId: string, signal: AbortSignal) {
+    // Emby can return Users/{id} for a different account under a normal token.
+    // Request the token's session scope WITHOUT any client-controlled filters or
+    // device/user headers. Never pick a convenient user from a multi-user scope.
+    const sessions = await this.request(server, "Sessions", token, signal);
+    if (!Array.isArray(sessions) || !sessions.length || sessions.length > 256) {
+      throw new TopError(502, "session_identity_unavailable");
+    }
+    const owners = new Set<string>();
+    for (const session of sessions) {
+      if (!session || typeof session !== "object" ||
+          (session.AdditionalUsers !== undefined && !Array.isArray(session.AdditionalUsers))) {
+        throw new TopError(502, "session_identity_unavailable");
+      }
+      // Emby includes anonymous discovery/pre-login sessions alongside the
+      // authenticated account. They are not identity evidence for any user.
+      if (session.UserId == null || session.UserId === "") {
+        if (session.AdditionalUsers?.length) throw new TopError(502, "session_identity_unavailable");
+        continue;
+      }
+      if (typeof session.UserId !== "string" || !ID.test(session.UserId)) {
+        throw new TopError(502, "session_identity_unavailable");
+      }
+      owners.add(session.UserId);
+      for (const additional of session.AdditionalUsers ?? []) {
+        if (typeof additional?.UserId !== "string" || !ID.test(additional.UserId)) {
+          throw new TopError(502, "session_identity_unavailable");
+        }
+        owners.add(additional.UserId);
+      }
+    }
+    if (!owners.size) throw new TopError(502, "session_identity_unavailable");
+    if (owners.size !== 1) throw new TopError(502, "session_identity_ambiguous");
+    if (!owners.has(userId)) throw new TopError(403, "account_mismatch");
+  }
+
   async get(server: Server, token: string, userId: string) {
     const signal = AbortSignal.timeout(45_000);
     // Establish server identity BEFORE sending any user's credential.
     const identity = await this.request(server, "System/Info/Public", undefined, signal);
     if (identity?.Id !== server.serverId) throw new TopError(502, "identity_mismatch");
+    await this.verifySessionOwner(server, token, userId, signal);
     const user = await this.request(server, `Users/${encodeURIComponent(userId)}`, token, signal);
     if (user?.Id !== userId || user?.Policy?.IsDisabled === true) throw new TopError(403, "account_mismatch");
     let snapshot: Snapshot;

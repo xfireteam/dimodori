@@ -38,8 +38,24 @@ configurada. `serverAddress` identifica la instalación elegida: sólo seleccion
 una entrada permitida en la configuración privada, nunca una URL a consultar
 directamente. La APK convierte la ruta local en su pareja pública explícita del
 selector, sin usar direcciones anunciadas por Emby ni adivinar destinos.
-No se siguen redirecciones. Emby autentica la consulta de
-usuario y las consultas de su biblioteca; un rechazo no devuelve un ranking vacío
+No se siguen redirecciones. Antes de consultar un perfil se solicita `Sessions`
+con el token normal, sin filtros, identificadores de dispositivo ni cabeceras
+de usuario del cliente. Se exige un único usuario en el ámbito devuelto por
+Emby y que coincida con el solicitado. Las sesiones anónimas de descubrimiento
+o anteriores al inicio de sesión no aportan identidad y se ignoran. Si no queda
+ningún usuario autenticado, o el ámbito incluye varios usuarios, la consulta
+falla sin devolver el Top.
+Varias sesiones del mismo usuario sí se admiten. La comprobación se repite
+en cada petición, incluso con el agregado en caché.
+
+Esta condición es deliberadamente conservadora: cuentas con control remoto de
+otros usuarios o sesiones compartidas pueden no disponer del Top cuando Emby
+devuelve un ámbito multiusuario. No se escoge una sesión por conveniencia ni se
+confía sólo en `Users/{id}`: la prueba real comprobó que ese perfil puede
+consultarse usando un token de otra cuenta. No se modifica el permiso de
+control remoto ni la sesión del usuario para evitar esa limitación.
+
+Emby autentica también las consultas de su biblioteca; un rechazo no devuelve un ranking vacío
 con éxito. La APK vuelve a cargar las fichas bajo su misma cuenta, descartando
 respuestas si cambian usuario, servidor, token o autenticación.
 
@@ -137,6 +153,18 @@ pruebas de servicio y 10 pruebas SQL/Kotlin/contratos, además del typecheck
 TypeScript. El servicio de desarrollo respondió 200 al healthcheck, 409 a un
 Id ambiguo sin dirección y 404 a una dirección fuera de configuración.
 
+Tras reforzar la identidad de sesión pasaron 19 pruebas de servicio y el
+typecheck. La comprobación real del API con una cuenta normal devolvió 200 para
+su propio Top, 403 al intentar usar la misma sesión con otra cuenta y 401 con un
+token inválido. Las 20 tarjetas devueltas se pudieron consultar individualmente
+con esa cuenta y no había credenciales en la respuesta. La sesión temporal
+se cerró con 204 y el API rechazó después su token revocado con 401.
+
+La cuenta tenía bibliotecas limitadas pero podía acceder a todos los candidatos
+del informe semanal de ese momento. Por tanto, esa prueba real no demuestra
+todavía la exclusión de candidatos restringidos; no se cambiaron sus permisos
+para forzar el caso. Las pruebas HTTP inertes sí cubren filtrado y renumeración.
+
 Antes de distribuir, verificar con un Emby real y un usuario restringido: que
 Emby rechace credenciales de otro usuario al consultar su biblioteca, que el
 plugin conserve el esquema esperado, que no aparezcan títulos sin permisos y
@@ -148,3 +176,4 @@ Referencias de compatibilidad:
 - https://github.com/faush01/playback_reporting/blob/develop/playback_reporting/Api/UserActivityAPI.cs
 - https://github.com/faush01/playback_reporting/blob/develop/playback_reporting/Data/ActivityRepository.cs
 - https://dev.emby.media/reference/RestAPI/UserService/getUsersById.html
+- https://dev.emby.media/reference/RestAPI/SessionsService/getSessions.html
