@@ -219,12 +219,16 @@ To build:
 5. Download the APK and AAB from the build's **Artifacts** section.
 
 The workflow has no automatic trigger. After validating release variables, it
-installs `platforms;android-37` and `build-tools;36.0.0` using the build image's
-`sdkmanager`. It verifies `android.jar` and `aapt2`, and exports the same SDK path
+downloads Google's pinned Command-line Tools 24.0 archive and verifies its
+SHA-256 before using it. This avoids stale tools on the image's `PATH` and does
+not rename or delete the image's `latest` / `latest-2` SDK folders.
+It installs `platforms;android-37.0` (the published API 37 package name) and
+`build-tools;36.0.0`. It verifies `android.jar` and `aapt2`, and exports the same SDK path
 as both `ANDROID_HOME` and `ANDROID_SDK_ROOT` for later steps through `CM_ENV`.
 It uses the image's existing SDK license acceptance: if licenses have not been
 accepted or installation fails, it stops before restoring the private keystore.
 It does not automatically accept license terms.
+The temporary command-line tools are removed on success or failure.
 
 It then validates the keystore password and alias before running Gradle.
 `DIMODORI_CONFIG_URL` is defined in `codemagic.yaml` as

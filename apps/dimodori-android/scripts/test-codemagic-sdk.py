@@ -32,19 +32,50 @@ class CodemagicSdkChecks(unittest.TestCase):
         self.sdk.mkdir()
         self.bin = self.root / "mock-bin"
         self.bin.mkdir()
+        self.temporary = self.root / "temporary"
+        self.temporary.mkdir()
         self.env_file = self.root / "build.env"
         # No credentials or signing environment are passed to the child process.
         self.env = {
-            "PATH": os.environ["PATH"],
+            "PATH": str(self.bin) + os.pathsep + os.environ["PATH"],
             "HOME": str(self.root),
             "ANDROID_HOME": str(self.sdk),
             "CM_ENV": str(self.env_file),
             "MOCK_ARGUMENTS": str(self.root / "arguments.txt"),
+            "MOCK_DOWNLOAD": str(self.root / "download.txt"),
+            "MOCK_CHECKSUM": str(self.root / "checksum.txt"),
+            "MOCK_TEMPLATE": str(self.root / "sdkmanager-template"),
+            "TMPDIR": str(self.temporary),
         }
+        self.tool("curl", """\
+            printf '%s\\n' "$@" > "$MOCK_DOWNLOAD"
+            if [[ "${MOCK_DOWNLOAD_FAIL:-0}" != 0 ]]; then exit "$MOCK_DOWNLOAD_FAIL"; fi
+            while (( $# > 0 )); do
+              if [[ "$1" == --output ]]; then touch "$2"; break; fi
+              shift
+            done
+        """)
+        self.tool("sha256sum", """\
+            cat > "$MOCK_CHECKSUM"
+            exit "${MOCK_CHECKSUM_FAIL:-0}"
+        """)
+        self.tool("unzip", """\
+            while (( $# > 0 )); do
+              if [[ "$1" == -d ]]; then destination="$2"; break; fi
+              shift
+            done
+            mkdir -p "$destination/cmdline-tools/bin"
+            cp "$MOCK_TEMPLATE" "$destination/cmdline-tools/bin/sdkmanager"
+            chmod +x "$destination/cmdline-tools/bin/sdkmanager"
+        """)
 
-    def manager(self, location=None):
-        location = location or self.bin / "sdkmanager"
-        location.parent.mkdir(parents=True, exist_ok=True)
+    def tool(self, name, body):
+        path = self.bin / name
+        path.write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + textwrap.dedent(body))
+        path.chmod(0o755)
+
+    def manager(self):
+        location = Path(self.env["MOCK_TEMPLATE"])
         location.write_text(textwrap.dedent("""\
             #!/usr/bin/env bash
             set -euo pipefail
@@ -52,13 +83,12 @@ class CodemagicSdkChecks(unittest.TestCase):
             if [[ "${MOCK_FAIL:-0}" != 0 ]]; then exit "$MOCK_FAIL"; fi
             if [[ "${MOCK_INCOMPLETE:-0}" == 1 ]]; then exit 0; fi
             root="${1#--sdk_root=}"
-            mkdir -p "$root/platforms/android-37" "$root/build-tools/36.0.0"
-            touch "$root/platforms/android-37/android.jar" "$root/build-tools/36.0.0/aapt2"
+            [[ "$ANDROID_HOME" == "$root" && "$ANDROID_SDK_ROOT" == "$root" ]]
+            mkdir -p "$root/platforms/android-37.0" "$root/build-tools/36.0.0"
+            touch "$root/platforms/android-37.0/android.jar" "$root/build-tools/36.0.0/aapt2"
             chmod +x "$root/build-tools/36.0.0/aapt2"
         """))
         location.chmod(0o755)
-        if location.parent == self.bin:
-            self.env["PATH"] = str(self.bin) + os.pathsep + self.env["PATH"]
 
     def run_step(self):
         return subprocess.run(["bash"], input=sdk_step(FILES[0]), env=self.env,
@@ -81,11 +111,16 @@ class CodemagicSdkChecks(unittest.TestCase):
         result = self.run_step()
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(
-            [f"--sdk_root={self.sdk}", "--install", "platforms;android-37", "build-tools;36.0.0"],
+            [f"--sdk_root={self.sdk}", "--install", "platforms;android-37.0", "build-tools;36.0.0"],
             (self.root / "arguments.txt").read_text().splitlines(),
         )
         self.assertEqual(f"ANDROID_HOME={self.sdk}\nANDROID_SDK_ROOT={self.sdk}\n",
                          self.env_file.read_text())
+        self.assertIn("commandlinetools-linux-17093898_latest.zip",
+                      Path(self.env["MOCK_DOWNLOAD"]).read_text())
+        self.assertTrue(Path(self.env["MOCK_CHECKSUM"]).read_text().startswith(
+            "c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3  "))
+        self.assertEqual([], list(self.temporary.iterdir()))
 
     def test_sdk_root_is_supported_when_android_home_is_missing(self):
         self.manager()
@@ -94,10 +129,27 @@ class CodemagicSdkChecks(unittest.TestCase):
         self.assertEqual(0, self.run_step().returncode)
         self.assertIn(f"ANDROID_HOME={self.sdk}", self.env_file.read_text())
 
-    def test_command_line_tools_location_is_supported(self):
-        self.manager(self.sdk / "cmdline-tools/latest/bin/sdkmanager")
+    def test_obsolete_sdkmanager_on_path_is_never_used(self):
+        self.manager()
+        self.tool("sdkmanager", "exit 27\n")
         self.assertEqual(0, self.run_step().returncode)
         self.assertTrue(self.env_file.exists())
+
+    def test_download_failure_stops_before_sdk_installation(self):
+        self.manager()
+        self.env["MOCK_DOWNLOAD_FAIL"] = "22"
+        self.assertEqual(22, self.run_step().returncode)
+        self.assertFalse((self.root / "arguments.txt").exists())
+        self.assertFalse(self.env_file.exists())
+        self.assertEqual([], list(self.temporary.iterdir()))
+
+    def test_checksum_failure_stops_before_sdk_installation(self):
+        self.manager()
+        self.env["MOCK_CHECKSUM_FAIL"] = "1"
+        self.assertNotEqual(0, self.run_step().returncode)
+        self.assertFalse((self.root / "arguments.txt").exists())
+        self.assertFalse(self.env_file.exists())
+        self.assertEqual([], list(self.temporary.iterdir()))
 
     def test_missing_sdk_path_fails_before_installing_anything(self):
         self.manager()

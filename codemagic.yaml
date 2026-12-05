@@ -61,27 +61,25 @@ workflows:
             exit 1
           fi
 
-          sdk_manager="$(command -v sdkmanager || true)"
-          if [[ -z "$sdk_manager" ]]; then
-            for candidate in \
-              "$sdk_root/cmdline-tools/latest/bin/sdkmanager" \
-              "$sdk_root/tools/bin/sdkmanager"; do
-              if [[ -x "$candidate" ]]; then
-                sdk_manager="$candidate"
-                break
-              fi
-            done
-          fi
-          if [[ -z "$sdk_manager" ]]; then
-            echo "sdkmanager was not found in PATH or the Android SDK." >&2
-            exit 1
-          fi
+          # Do not use the image's stale PATH entry or rename its latest/latest-2 folders.
+          # Command-line Tools 24.0, pinned to the official Google archive and its SHA-256.
+          tools_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$tools_dir"' EXIT
+          curl --fail --location --retry 3 --max-time 180 \
+            "https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip" \
+            --output "$tools_dir/tools.zip"
+          printf '%s  %s\n' \
+            "c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3" \
+            "$tools_dir/tools.zip" | sha256sum --check -
+          unzip -q "$tools_dir/tools.zip" -d "$tools_dir/unpacked"
+          sdk_manager="$tools_dir/unpacked/cmdline-tools/bin/sdkmanager"
+          export ANDROID_HOME="$sdk_root" ANDROID_SDK_ROOT="$sdk_root"
 
           # Use the image's existing license acceptance; never accept terms implicitly.
           "$sdk_manager" --sdk_root="$sdk_root" --install \
-            "platforms;android-37" "build-tools;36.0.0" </dev/null
+            "platforms;android-37.0" "build-tools;36.0.0" </dev/null
 
-          if [[ ! -f "$sdk_root/platforms/android-37/android.jar" ||
+          if [[ ! -f "$sdk_root/platforms/android-37.0/android.jar" ||
                 ! -x "$sdk_root/build-tools/36.0.0/aapt2" ]]; then
             echo "SDK installation is incomplete. Check sdkmanager output and Android SDK licenses." >&2
             exit 1

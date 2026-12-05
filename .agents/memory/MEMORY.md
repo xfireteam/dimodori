@@ -9,3 +9,4 @@
 - [Subtítulos del servidor](server-subtitle-scope.md) — cambios compartidos con confirmación y verificación; mantenerlos separados de las copias offline.
 - [Top semanal del servidor](weekly-top-scope.md) — dos Top 10 sobre Bibliotecas en Emby, películas y series, con reproducciones de todos los usuarios.
 - [Identificadores de bibliotecas Emby](emby-library-identifiers.md) — los permisos pueden usar GUID y el catálogo IDs numéricos; resolver equivalencias en Emby, no por nombres.
+- [Compatibilidad del SDK en Codemagic](codemagic-sdk-compatibility.md) — los paquetes pueden exigir versión menor .0; comprobar catálogo y herramientas reales, no sólo pruebas simuladas.
