@@ -142,7 +142,7 @@ shared/  — Shared UI components and image infrastructure
 
 - Android Studio (latest stable)
 - JDK 17
-- Android SDK API 36
+- Android SDK API 37 and SDK Build Tools 36.0.0
 
 ### Build
 
@@ -170,8 +170,11 @@ module and produces:
   installation and testing;
 - `phone/build/outputs/bundle/release/phone-release.aab` for Google Play.
 
-Because `com.dimodori.app` has not been published before, generate its first
-signing identity from the repository root:
+For an existing DIMODORI installation or Play listing, reuse its current signing
+identity. Do not generate a replacement key to build an update.
+
+Only when setting up a new, unpublished app identity for the first time, generate
+its initial signing identity from the repository root:
 
 ```bash
 chmod +x scripts/generate-android-signing.sh
@@ -215,9 +218,16 @@ To build:
    **DIMODORI Android - APK and AAB**, then start the build manually.
 5. Download the APK and AAB from the build's **Artifacts** section.
 
-The workflow has no automatic trigger. It validates the signing variables,
-keystore password, alias, and the public remote-control endpoint before running
-Gradle. `DIMODORI_CONFIG_URL` is defined in `codemagic.yaml` as
+The workflow has no automatic trigger. After validating release variables, it
+installs `platforms;android-37` and `build-tools;36.0.0` using the build image's
+`sdkmanager`. It verifies `android.jar` and `aapt2`, and exports the same SDK path
+as both `ANDROID_HOME` and `ANDROID_SDK_ROOT` for later steps through `CM_ENV`.
+It uses the image's existing SDK license acceptance: if licenses have not been
+accepted or installation fails, it stops before restoring the private keystore.
+It does not automatically accept license terms.
+
+It then validates the keystore password and alias before running Gradle.
+`DIMODORI_CONFIG_URL` is defined in `codemagic.yaml` as
 `https://dimodori.replit.app/api/server-selector`; it is public configuration,
 not a secret. Republish the Replit project after API changes so that endpoint
 is available before releasing Android. Private signing files and credentials

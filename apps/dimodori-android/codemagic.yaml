@@ -49,6 +49,47 @@ workflows:
             exit 1
           fi
 
+      - name: Prepare Android SDK
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          : "${CM_ENV:?Codemagic must provide CM_ENV.}"
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [[ -z "$sdk_root" || ! -d "$sdk_root" ]]; then
+            echo "A valid ANDROID_HOME or ANDROID_SDK_ROOT is required." >&2
+            exit 1
+          fi
+
+          sdk_manager="$(command -v sdkmanager || true)"
+          if [[ -z "$sdk_manager" ]]; then
+            for candidate in \
+              "$sdk_root/cmdline-tools/latest/bin/sdkmanager" \
+              "$sdk_root/tools/bin/sdkmanager"; do
+              if [[ -x "$candidate" ]]; then
+                sdk_manager="$candidate"
+                break
+              fi
+            done
+          fi
+          if [[ -z "$sdk_manager" ]]; then
+            echo "sdkmanager was not found in PATH or the Android SDK." >&2
+            exit 1
+          fi
+
+          # Use the image's existing license acceptance; never accept terms implicitly.
+          "$sdk_manager" --sdk_root="$sdk_root" --install \
+            "platforms;android-37" "build-tools;36.0.0" </dev/null
+
+          if [[ ! -f "$sdk_root/platforms/android-37/android.jar" ||
+                ! -x "$sdk_root/build-tools/36.0.0/aapt2" ]]; then
+            echo "SDK installation is incomplete. Check sdkmanager output and Android SDK licenses." >&2
+            exit 1
+          fi
+
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' \
+            "$sdk_root" "$sdk_root" >> "$CM_ENV"
+
       - name: Restore private build files
         script: |
           #!/usr/bin/env bash
