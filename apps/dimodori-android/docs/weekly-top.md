@@ -28,14 +28,17 @@ de títulos como sustituto de identificadores del servidor.
 
 ## Servicio y privacidad
 
-`POST /api/weekly-top` recibe serverId/userId y el token normal de la sesión
+`POST /api/weekly-top` recibe serverId/serverAddress/userId y el token normal de la sesión
 en la cabecera X-Emby-Token. El servicio debe ser de confianza: recibe temporalmente
 la credencial de usuario para pedir a Emby los elementos que esa cuenta puede
 ver. El token no se guarda ni se registra. No aceptar un servicio ajeno.
 
 Antes de enviar credenciales se comprueba System/Info/Public contra la identidad
-configurada. Las URL de Emby salen sólo de configuración privada, nunca de una
-petición del cliente. No se siguen redirecciones. Emby autentica la consulta de
+configurada. `serverAddress` identifica la instalación elegida: sólo selecciona
+una entrada permitida en la configuración privada, nunca una URL a consultar
+directamente. La APK convierte la ruta local en su pareja pública explícita del
+selector, sin usar direcciones anunciadas por Emby ni adivinar destinos.
+No se siguen redirecciones. Emby autentica la consulta de
 usuario y las consultas de su biblioteca; un rechazo no devuelve un ranking vacío
 con éxito. La APK vuelve a cargar las fichas bajo su misma cuenta, descartando
 respuestas si cambian usuario, servidor, token o autenticación.
@@ -45,9 +48,19 @@ consulta SELECT fija a `user_usage_stats/submit_custom_query`; no recibe SQL
 del cliente ni permite comandos de escritura. Los únicos datos del informe
 solicitados son ItemId, ItemType y conteo agregado. La respuesta pública contiene
 sólo IDs autorizados, posiciones y fechas, sin nombres de usuarios, dispositivos,
-direcciones, tokens o conteos individuales.
+tokens o conteos individuales. Se devuelve la dirección normalizada de la
+instalación seleccionada para que la APK compruebe también ese ámbito.
 
-El agregado se comparte en memoria durante cinco minutos; los permisos se
+Instalaciones independientes pueden compartir un Id de Emby si se clonó su
+configuración. No se agrupan por ese Id: se distinguen por la dirección configurada
+y el Id esperado. Dos entradas de la misma dirección se rechazan, aunque cambie
+el sufijo opcional `/emby`. Sin dirección, los clientes antiguos sólo pueden
+consultar un Id no ambiguo; un Id compartido devuelve 409 antes de enviar tokens.
+No cambia los Id de Emby, las cuentas, ni la política de continuidad LAN/WAN.
+
+El agregado se comparte en memoria durante cinco minutos **por instalación y
+generación de credencial**, mediante una clave hash; nunca sólo por Id. Tanto
+la caché como los cálculos simultáneos están separados. Los permisos se
 consultan de nuevo por petición. Los candidatos se filtran antes de limitar a
 diez: no se publican las posiciones de títulos restringidos. Se muestran hasta
 diez títulos, sin rellenar listas pequeñas. Límite de 2000 títulos históricos
@@ -68,6 +81,12 @@ array JSON de entradas con estas claves:
 - `serverId`: Id exacto de `System/Info/Public` de Emby.
 - `url`: URL base de ese servidor, incluyendo `/emby` si corresponde.
 - `apiKey`: credencial administrativa autorizada para Playback Reporting.
+
+Usar en `url` la dirección pública del selector para cada instalación. La APK
+normaliza las parejas LAN/WAN conocidas a esa dirección, conservando los puertos.
+Para un servidor manual sin pareja conocida, configurar su misma dirección
+normalizada. No agregar varias entradas local/pública para una misma instalación.
+El orden del array no asigna BASIC/PREMIUM ni S1/S2: se compara la dirección.
 
 No poner ese JSON ni la credencial en Git, Gradle, Codemagic, una variable pública
 del frontend o la APK. Usar HTTPS hacia Emby siempre que esté disponible; una URL
@@ -107,11 +126,16 @@ antes de compilar por la ausencia del complemento `com.android.application:9.2.1
 en la caché. El parser de los cinco archivos Kotlin modificados pasó; no prueba
 resolución de tipos Android. No se generó APK ni se verificó la interfaz nativa.
 
-Pasaron 11 pruebas de lógica/servicio con dobles HTTP, 8 pruebas SQL/contratos
-y el typecheck TypeScript. El servicio reiniciado respondió 200 al healthcheck,
-400 a una petición inválida y 503 explícito con configuración ausente. Pasaron
-también las regresiones existentes de novedades, continuidad LAN/WAN, bordes de
-foco, selectores de pistas y PiP. No se usaron informes ni credenciales reales.
+Las pruebas incluyen aislamiento de caché y cálculos simultáneos con Id clonados,
+rechazo de direcciones ajenas, ambigüedad y rotación de claves. El script también
+compila y ejecuta la función Kotlin de selección con las parejas LAN/WAN reales
+para comprobar que las seis instalaciones de Emby permanecen separadas.
+Esto no equivale a compilar la app Android.
+
+Tras añadir el aislamiento entre instalaciones con Id compartidos, pasaron 15
+pruebas de servicio y 10 pruebas SQL/Kotlin/contratos, además del typecheck
+TypeScript. El servicio de desarrollo respondió 200 al healthcheck, 409 a un
+Id ambiguo sin dirección y 404 a una dirección fuera de configuración.
 
 Antes de distribuir, verificar con un Emby real y un usuario restringido: que
 Emby rechace credenciales de otro usuario al consultar su biblioteca, que el

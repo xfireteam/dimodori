@@ -1,6 +1,8 @@
 package com.jellycine.data.repository
 
 import com.jellycine.data.model.BaseItemDto
+import com.jellycine.data.network.KnownServerRoutes
+import com.jellycine.data.network.routeBase
 import java.util.concurrent.TimeUnit
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -20,6 +22,11 @@ internal data class WeeklyTopIds(
 )
 class WeeklyTopProblem(val reason: String) : Exception(reason)
 
+/** Use the selector's explicit LAN/WAN pair, not the cloned public Emby ID. */
+internal fun weeklyTopServerAddress(logicalUrl: String): String =
+    routeBase(KnownServerRoutes.pairFor(logicalUrl)?.publicUrl ?: logicalUrl)
+        ?.removeSuffix("/emby") ?: throw WeeklyTopProblem("configuration")
+
 /** Uses only the trusted, build-configured HTTPS service, never an Emby-provided URL. */
 internal object WeeklyTopClient {
     private val client = OkHttpClient.Builder()
@@ -28,7 +35,9 @@ internal object WeeklyTopClient {
         .callTimeout(60, TimeUnit.SECONDS).build()
     private val idPattern = Regex("[A-Za-z0-9-]{1,128}")
 
-    fun fetch(endpoint: String, serverId: String, userId: String, token: String): WeeklyTopIds {
+    fun fetch(
+        endpoint: String, serverId: String, logicalServerUrl: String, userId: String, token: String,
+    ): WeeklyTopIds {
         val url = endpoint.toHttpUrlOrNull() ?: throw WeeklyTopProblem("configuration")
         if (url.scheme != "https" || url.username.isNotEmpty() || url.password.isNotEmpty() ||
             url.query != null || url.fragment != null || !url.encodedPath.endsWith("/api/weekly-top")) {
@@ -37,13 +46,15 @@ internal object WeeklyTopClient {
         if (!idPattern.matches(serverId) || !idPattern.matches(userId) || token.isBlank()) {
             throw WeeklyTopProblem("session")
         }
-        val body = JSONObject().put("serverId", serverId).put("userId", userId)
+        val serverAddress = weeklyTopServerAddress(logicalServerUrl)
+        val body = JSONObject().put("serverId", serverId).put("serverAddress", serverAddress)
+            .put("userId", userId)
             .toString().toRequestBody("application/json".toMediaType())
         val request = Request.Builder().url(url).post(body).header("X-Emby-Token", token).build()
         return client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw WeeklyTopProblem(when (response.code) {
                 401, 403 -> "session"
-                404, 503 -> "configuration"
+                404, 409, 503 -> "configuration"
                 429 -> "busy"
                 else -> "unavailable"
             })
@@ -51,6 +62,7 @@ internal object WeeklyTopClient {
             if (source.request(256_001)) throw WeeklyTopProblem("response")
             val data = JSONObject(source.readUtf8())
             if (data.optString("serverId") != serverId) throw WeeklyTopProblem("response")
+            if (data.optString("serverAddress") != serverAddress) throw WeeklyTopProblem("response")
             fun ids(name: String): List<String> {
                 val entries = data.getJSONArray(name)
                 if (entries.length() > 10) throw WeeklyTopProblem("response")

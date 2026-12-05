@@ -9,6 +9,7 @@ import type { WeeklyTopEntry } from './weeklyTopEntry';
 
 export interface WeeklyTop {
   serverId: string;
+  serverAddress: string;
   from: Date;
   to: Date;
   generatedAt: Date;

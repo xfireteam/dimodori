@@ -306,7 +306,7 @@ class MediaRepository(private val context: Context) {
             ?.takeIf { it.isNotBlank() } ?: throw WeeklyTopProblem("identity")
         checkAccount()
         val ids = WeeklyTopClient.fetch(
-            endpoint, serverId, captured.userId,
+            endpoint, serverId, captured.logicalServerUrl, captured.userId,
             captured.accessToken ?: throw WeeklyTopProblem("session"),
         )
         checkAccount()

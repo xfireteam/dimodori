@@ -1,7 +1,7 @@
 import { Router, type IRouter } from "express";
 import { createHash } from "node:crypto";
 import { GetWeeklyTopBody, GetWeeklyTopResponse } from "@workspace/api-zod";
-import { parseServers, TopError, WeeklyTopService } from "../lib/weekly-top";
+import { parseServers, selectServer, TopError, WeeklyTopService } from "../lib/weekly-top";
 
 const router: IRouter = Router();
 const service = new WeeklyTopService();
@@ -25,9 +25,8 @@ router.post("/weekly-top", async (req, res): Promise<void> => {
   }
   bucket.count++; buckets.set(key, bucket); active++;
   try {
-    const server = parseServers(process.env.DIMODORI_WEEKLY_TOP_SERVERS)
-      .find(s => s.serverId === body.data.serverId);
-    if (!server) throw new TopError(404, "server_not_configured");
+    const server = selectServer(parseServers(process.env.DIMODORI_WEEKLY_TOP_SERVERS),
+      body.data.serverId, body.data.serverAddress);
     const result = await service.get(server, token, body.data.userId);
     res.json(GetWeeklyTopResponse.parse(result));
   } catch (error) {

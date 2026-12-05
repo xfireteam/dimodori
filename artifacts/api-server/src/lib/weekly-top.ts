@@ -1,7 +1,10 @@
 /**
  * Emby Playback Reporting adapter. Only fixed SELECT queries are sent upstream.
- * No client-supplied URL, SQL, administrative credential or user history is exposed.
+ * Client addresses only select an allowlisted installation; they are never fetched.
+ * No client-supplied SQL, administrative credential or user history is exposed.
  */
+import { createHash } from "node:crypto";
+
 export class TopError extends Error {
   constructor(public status: number, public code: string) { super(code); }
 }
@@ -19,22 +22,44 @@ const LIMIT = 2000;
 export const MINIMUM_PLAY_SECONDS = 120;
 export const CACHE_MS = 5 * 60_000;
 
+/** Match the optional Emby API prefix without conflating ports, paths or schemes. */
+export function serverAddressKey(value: string): string {
+  try {
+    const url = new URL(value);
+    if (value.length > 2048 || !["http:", "https:"].includes(url.protocol) ||
+        url.username || url.password || url.search || url.hash) throw Error();
+    const path = url.pathname.replace(/\/+$/, "").replace(/\/emby$/, "");
+    return `${url.origin}${path}`;
+  } catch { throw new TopError(400, "invalid_server_address"); }
+}
+
 export function parseServers(raw: string | undefined): Server[] {
   if (!raw) throw new TopError(503, "not_configured");
   try {
     const value: unknown = JSON.parse(raw);
     if (!Array.isArray(value) || !value.length || value.length > 32) throw Error();
-    const ids = new Set<string>();
+    const addresses = new Set<string>();
     return value.map((s): Server => {
       if (!s || !ID.test(s.serverId) || typeof s.apiKey !== "string" ||
           !s.apiKey.trim() || /[\r\n]/.test(s.apiKey) || typeof s.url !== "string") throw Error();
       const url = new URL(s.url);
+      const address = serverAddressKey(s.url);
       if (!["http:", "https:"].includes(url.protocol) || url.username || url.password ||
-          url.search || url.hash || ids.has(s.serverId)) throw Error();
-      ids.add(s.serverId);
+          url.search || url.hash || addresses.has(address)) throw Error();
+      addresses.add(address);
       return { serverId: s.serverId, url: url.href.replace(/\/+$/, ""), apiKey: s.apiKey };
     });
   } catch { throw new TopError(503, "invalid_configuration"); }
+}
+
+/** Never choose an arbitrary installation when cloned Emby IDs are ambiguous. */
+export function selectServer(servers: Server[], serverId: string, address?: string): Server {
+  const key = address === undefined ? undefined : serverAddressKey(address);
+  const matches = servers.filter(s => s.serverId === serverId &&
+    (key === undefined || serverAddressKey(s.url) === key));
+  if (!matches.length) throw new TopError(404, "server_not_configured");
+  if (matches.length !== 1) throw new TopError(409, "ambiguous_server");
+  return matches[0];
 }
 
 export function reportingQuery(now: Date): { from: string; to: string; sql: string } {
@@ -163,11 +188,15 @@ export class WeeklyTopService {
   }
 
   private async snapshot(server: Server): Promise<Snapshot> {
-    const cached = this.cache.get(server.serverId);
+    // Independent Emby installations can share a cloned ID. Scope both cached
+    // and in-flight work by installation and credential generation, never ID alone.
+    const key = createHash("sha256")
+      .update(JSON.stringify([server.serverId, serverAddressKey(server.url), server.apiKey])).digest("hex");
+    const cached = this.cache.get(key);
     const now = this.clock();
     const age = cached ? now.getTime() - Date.parse(cached.generatedAt) : -1;
     if (cached && age >= 0 && age < CACHE_MS) return cached;
-    const pending = this.pending.get(server.serverId);
+    const pending = this.pending.get(key);
     if (pending) return pending;
     // One report calculation per configured server. No persistent personal data.
     const work = (async () => {
@@ -178,11 +207,11 @@ export class WeeklyTopService {
       const rows = parseReport(report);
       const catalog = await this.items(server, rows.map(r => r.id), server.apiKey, signal);
       const snapshot = { from, to, generatedAt: now.toISOString(), ...aggregate(rows, catalog) };
-      this.cache.set(server.serverId, snapshot);
+      this.cache.set(key, snapshot);
       return snapshot;
     })();
-    this.pending.set(server.serverId, work);
-    try { return await work; } finally { this.pending.delete(server.serverId); }
+    this.pending.set(key, work);
+    try { return await work; } finally { this.pending.delete(key); }
   }
 
   async get(server: Server, token: string, userId: string) {
@@ -200,7 +229,8 @@ export class WeeklyTopService {
     const movies = new Set(visible.filter(i => i.Type === "Movie").map(i => i.Id));
     const series = new Set(visible.filter(i => i.Type === "Series").map(i => i.Id));
     return {
-      serverId: server.serverId, from: snapshot.from, to: snapshot.to,
+      serverId: server.serverId, serverAddress: serverAddressKey(server.url),
+      from: snapshot.from, to: snapshot.to,
       generatedAt: snapshot.generatedAt, minimumPlaySeconds: MINIMUM_PLAY_SECONDS,
       movies: visibleTop(snapshot.movies, movies), series: visibleTop(snapshot.series, series),
     };

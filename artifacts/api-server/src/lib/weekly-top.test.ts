@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  aggregate, CACHE_MS, parseReport, parseServers, reportingQuery,
+  aggregate, CACHE_MS, parseReport, parseServers, reportingQuery, selectServer, serverAddressKey,
   TopError, visibleTop, WeeklyTopService,
 } from "./weekly-top";
 
@@ -69,7 +69,7 @@ function fixture(options: FakeOptions = {}) {
   return { calls, fetcher };
 }
 
-test("configuration is explicit, bounded and rejects URL credentials or duplicate identities", () => {
+test("configuration is explicit, bounded and rejects URL credentials or duplicate addresses", () => {
   assert.deepEqual(parseServers(JSON.stringify([server])), [server]);
   for (const raw of [undefined, "{}", "[]", "not-json", JSON.stringify([server, server]),
     JSON.stringify([{ ...server, url: "file:///private" }]),
@@ -77,6 +77,38 @@ test("configuration is explicit, bounded and rejects URL credentials or duplicat
     JSON.stringify([{ ...server, url: "https://emby.invalid?api_key=secret" }]),
     JSON.stringify([{ ...server, apiKey: "" }])]) {
     assert.throws(() => parseServers(raw), TopError);
+  }
+});
+
+test("cloned Emby IDs are allowed only at distinct configured addresses", () => {
+  const clone = { ...server, url: "https://clone.invalid/emby" };
+  assert.equal(parseServers(JSON.stringify([server, clone])).length, 2);
+  assert.throws(() => parseServers(JSON.stringify([
+    server, { ...clone, url: "https://EMBY.invalid:443/emby/" },
+  ])), TopError);
+  assert.throws(() => parseServers(JSON.stringify([
+    server, { ...clone, url: "https://emby.invalid" },
+  ])), TopError);
+  assert.equal(serverAddressKey("https://EMBY.invalid:443/emby/"), "https://emby.invalid");
+  assert.notEqual(serverAddressKey("http://emby.invalid:8100"), serverAddressKey("http://emby.invalid:8102"));
+  assert.notEqual(serverAddressKey("https://emby.invalid/other"), serverAddressKey(server.url));
+});
+
+test("selection requires address for cloned IDs and never accepts an unconfigured target", () => {
+  const clone = { ...server, url: "https://clone.invalid/emby" };
+  const servers = [server, clone];
+  assert.equal(selectServer(servers, server.serverId, "https://clone.invalid"), clone);
+  assert.equal(selectServer(servers, server.serverId, "https://EMBY.invalid:443/emby/"), server);
+  assert.equal(selectServer([server], server.serverId), server); // Legacy, unambiguous client.
+  assert.throws(() => selectServer(servers, server.serverId),
+    (e: TopError) => e.status === 409 && e.code === "ambiguous_server");
+  assert.throws(() => selectServer(servers, "different-id", clone.url),
+    (e: TopError) => e.status === 404);
+  assert.throws(() => selectServer(servers, server.serverId, "http://169.254.169.254"),
+    (e: TopError) => e.status === 404);
+  for (const url of ["file:///private", "https://user:pass@clone.invalid", "https://clone.invalid?key=x"]) {
+    assert.throws(() => selectServer(servers, server.serverId, url),
+      (e: TopError) => e.status === 400);
   }
 });
 
@@ -129,6 +161,7 @@ test("complete service keeps admin credentials upstream and filters cards per us
   assert.deepEqual(top.movies, []);
   assert.deepEqual(top.series, [{ id: "series1", rank: 1 }]);
   assert.equal(top.minimumPlaySeconds, 120);
+  assert.equal(top.serverAddress, "https://emby.invalid");
   for (const secret of ["test-admin", "test-user", "episode1", "plays", "UserId"]) {
     assert.ok(!JSON.stringify(top).includes(secret));
   }
@@ -172,6 +205,50 @@ test("cache and in-flight sharing only cover aggregates; account permissions are
   clock = new Date(now.getTime() + CACHE_MS);
   const refreshed = await service.get(server, "test-user", "user1");
   assert.equal(refreshed.generatedAt, clock.toISOString());
+  assert.equal(f.calls.filter(c => c.path.includes("submit_custom_query")).length, 2);
+});
+
+test("cloned IDs never share cached or in-flight reports across installations", async () => {
+  const first = fixture();
+  const second = fixture();
+  const clone = { ...server, url: "https://clone.invalid/emby" };
+  const fetcher: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (url.hostname !== "clone.invalid") return first.fetcher(input, init);
+    url.hostname = "emby.invalid";
+    const ids = url.searchParams.get("Ids");
+    if (ids) url.searchParams.set("Ids", ids.replaceAll("movie2", "movie1"));
+    const response = await second.fetcher(url.href, init);
+    return new Response((await response.text()).replaceAll("movie1", "movie2"), {
+      status: response.status, headers: response.headers,
+    });
+  };
+  const service = new WeeklyTopService(fetcher, () => now);
+  const [one, two] = await Promise.all([
+    service.get(server, "test-user", "user1"), service.get(clone, "test-user", "user1"),
+  ]);
+  assert.equal(one.serverId, two.serverId);
+  assert.notEqual(one.serverAddress, two.serverAddress);
+  assert.deepEqual(one.movies, [{ id: "movie1", rank: 1 }]);
+  assert.deepEqual(two.movies, [{ id: "movie2", rank: 1 }]);
+  await service.get(clone, "test-user", "user1");
+  await service.get(server, "test-user", "user1");
+  assert.equal(first.calls.filter(c => c.path.includes("submit_custom_query")).length, 1);
+  assert.equal(second.calls.filter(c => c.path.includes("submit_custom_query")).length, 1);
+  assert.equal(first.calls.filter(c => c.path === "Users/user1/Items").length, 2);
+  assert.equal(second.calls.filter(c => c.path === "Users/user1/Items").length, 2);
+});
+
+test("rotating the configured API key invalidates the installation's aggregate cache", async () => {
+  const f = fixture();
+  const fetcher: typeof fetch = async (input, init) => {
+    const headers = new Headers(init?.headers);
+    if (headers.get("X-Emby-Token") === "rotated-test-admin") headers.set("X-Emby-Token", "test-admin");
+    return f.fetcher(input, { ...init, headers });
+  };
+  const service = new WeeklyTopService(fetcher, () => now);
+  await service.get(server, "test-user", "user1");
+  await service.get({ ...server, apiKey: "rotated-test-admin" }, "test-user", "user1");
   assert.equal(f.calls.filter(c => c.path.includes("submit_custom_query")).length, 2);
 });
 

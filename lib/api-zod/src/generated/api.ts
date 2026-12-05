@@ -20,11 +20,14 @@ export const GetWeeklyTopHeader = zod.object({
 })
 
 export const getWeeklyTopBodyServerIdRegExp = new RegExp('^[A-Za-z0-9-]{1,128}$');
+export const getWeeklyTopBodyServerAddressMax = 2048;
+
 export const getWeeklyTopBodyUserIdRegExp = new RegExp('^[A-Za-z0-9-]{1,128}$');
 
 
 export const GetWeeklyTopBody = zod.object({
   "serverId": zod.string().regex(getWeeklyTopBodyServerIdRegExp),
+  "serverAddress": zod.string().min(1).max(getWeeklyTopBodyServerAddressMax).optional().describe('Selected server base address, matched against private configuration only; never fetched from client input. Required when installations share an Emby ID.'),
   "userId": zod.string().regex(getWeeklyTopBodyUserIdRegExp)
 })
 
@@ -42,6 +45,7 @@ export const getWeeklyTopResponseSeriesMax = 10;
 
 export const GetWeeklyTopResponse = zod.object({
   "serverId": zod.string(),
+  "serverAddress": zod.string(),
   "from": zod.coerce.date(),
   "to": zod.coerce.date(),
   "generatedAt": zod.coerce.date(),

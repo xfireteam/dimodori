@@ -6,8 +6,10 @@ Requires the production TS bundle at /tmp/dimodori-weekly-top-logic.mjs.
 """
 import json
 from pathlib import Path
+import shutil
 import sqlite3
 import subprocess
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -104,6 +106,55 @@ class WeeklyTopChecks(unittest.TestCase):
         self.assertIn("item.id != id || item.type != type", body)
         self.assertLess(body.index("val ids = WeeklyTopClient.fetch"), body.index('val movies = hydrate'))
         self.assertIn("kotlinx.coroutines.currentCoroutineContext().ensureActive()", body)
+        self.assertIn("endpoint, serverId, captured.logicalServerUrl, captured.userId", body)
+
+    def test_shared_emby_ids_are_disambiguated_without_changing_connection_policy(self):
+        client = (DATA / "WeeklyTopClient.kt").read_text()
+        self.assertIn("KnownServerRoutes.pairFor(logicalUrl)?.publicUrl ?: logicalUrl", client)
+        self.assertIn('.put("serverAddress", serverAddress)', client)
+        self.assertIn('data.optString("serverAddress") != serverAddress', client)
+        route = (ROOT / "artifacts/api-server/src/routes/weekly-top.ts").read_text()
+        self.assertIn("selectServer(", route)
+        self.assertIn("body.data.serverAddress", route)
+
+    def test_production_kotlin_address_mapping_keeps_six_rankings_and_lan_wan_pairs(self):
+        compiler = shutil.which("kotlinc")
+        self.assertIsNotNone(compiler, "kotlinc is required for the native address-policy check")
+        client = (DATA / "WeeklyTopClient.kt").read_text()
+        helper = "internal fun weeklyTopServerAddress(" + client.split(
+            "internal fun weeklyTopServerAddress(", 1)[1].split(
+            "/** Uses only the trusted", 1)[0]
+        source = """package com.jellycine.data.repository
+import com.jellycine.data.network.KnownServerRoutes
+import com.jellycine.data.network.routeBase
+class WeeklyTopProblem(val reason: String) : Exception(reason)
+""" + helper + """
+fun main() {
+    val emby = KnownServerRoutes.pairs.take(6)
+    check(emby.map { weeklyTopServerAddress(it.publicUrl) }.toSet().size == 6)
+    emby.forEach { pair ->
+        check(weeklyTopServerAddress(pair.localUrl) == weeklyTopServerAddress(pair.publicUrl))
+        check(weeklyTopServerAddress(pair.localUrl + "/emby/") == pair.publicUrl)
+        check(weeklyTopServerAddress(pair.publicUrl + "/emby/") == pair.publicUrl)
+    }
+    check(weeklyTopServerAddress("https://MANUAL.invalid:443/emby/") == "https://manual.invalid")
+    check(weeklyTopServerAddress("https://manual.invalid/custom/") == "https://manual.invalid/custom")
+    listOf("file:///private", "https://user:pass@manual.invalid", "https://manual.invalid?token=x").forEach {
+        check(runCatching { weeklyTopServerAddress(it) }.exceptionOrNull() is WeeklyTopProblem)
+    }
+}
+"""
+        with tempfile.TemporaryDirectory(prefix="weekly-top-kotlin-") as tmp:
+            kotlin = Path(tmp) / "WeeklyTopAddressCheck.kt"
+            jar = Path(tmp) / "checks.jar"
+            kotlin.write_text(source)
+            policy = DATA.parent / "network/ServerRoutePolicy.kt"
+            compiled = subprocess.run(
+                [compiler, str(kotlin), str(policy), "-include-runtime", "-d", str(jar)],
+                capture_output=True, text=True, timeout=90,
+            )
+            self.assertEqual(0, compiled.returncode, compiled.stderr)
+            subprocess.run(["java", "-jar", str(jar)], check=True, timeout=20)
 
     def test_refresh_empty_error_and_tv_press_are_not_stubbed(self):
         ui = (APP / "ui/weeklytop/WeeklyTopSection.kt").read_text()

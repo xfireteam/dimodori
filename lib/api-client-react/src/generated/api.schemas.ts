@@ -8,6 +8,12 @@
 export interface WeeklyTopInput {
   /** @pattern ^[A-Za-z0-9-]{1,128}$ */
   serverId: string;
+  /**
+     * Selected server base address, matched against private configuration only; never fetched from client input. Required when installations share an Emby ID.
+     * @minLength 1
+     * @maxLength 2048
+     */
+  serverAddress?: string;
   /** @pattern ^[A-Za-z0-9-]{1,128}$ */
   userId: string;
 }
@@ -24,6 +30,7 @@ export interface WeeklyTopEntry {
 
 export interface WeeklyTop {
   serverId: string;
+  serverAddress: string;
   from: string;
   to: string;
   generatedAt: string;
