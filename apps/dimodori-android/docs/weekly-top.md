@@ -160,10 +160,17 @@ token inválido. Las 20 tarjetas devueltas se pudieron consultar individualmente
 con esa cuenta y no había credenciales en la respuesta. La sesión temporal
 se cerró con 204 y el API rechazó después su token revocado con 401.
 
-La cuenta tenía bibliotecas limitadas pero podía acceder a todos los candidatos
-del informe semanal de ese momento. Por tanto, esa prueba real no demuestra
-todavía la exclusión de candidatos restringidos; no se cambiaron sus permisos
-para forzar el caso. Las pruebas HTTP inertes sí cubren filtrado y renumeración.
+La primera cuenta podía acceder a todos los candidatos del informe de ese
+momento. Con autorización explícita del usuario se retiró temporalmente, sólo
+a esa cuenta de prueba de BASIC S1, una biblioteca con cuatro candidatos.
+El API no devolvió ninguno de esos cuatro, mantuvo posiciones consecutivas y
+completó las listas con otros títulos permitidos hasta diez películas y diez
+series. Se restauró la política de permisos y se comprobó que coincidía
+exactamente con la original; la sesión temporal se cerró con 204. La copia
+privada de recuperación se eliminó al confirmar la restauración.
+No se modificaron bibliotecas, contenido ni otras cuentas. Esta prueba de
+permisos corresponde a BASIC S1; no equivale a probar cuentas normales de las
+otras cinco instalaciones ni la interfaz en un dispositivo.
 
 Antes de distribuir, verificar con un Emby real y un usuario restringido: que
 Emby rechace credenciales de otro usuario al consultar su biblioteca, que el

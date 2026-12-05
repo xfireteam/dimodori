@@ -8,3 +8,4 @@
 - [Clips públicos](clips-discovery-scope.md) — descubrimiento de YouTube, no contenido poseído; aislar audio, propiedad y progreso del reproductor principal.
 - [Subtítulos del servidor](server-subtitle-scope.md) — cambios compartidos con confirmación y verificación; mantenerlos separados de las copias offline.
 - [Top semanal del servidor](weekly-top-scope.md) — dos Top 10 sobre Bibliotecas en Emby, películas y series, con reproducciones de todos los usuarios.
+- [Identificadores de bibliotecas Emby](emby-library-identifiers.md) — los permisos pueden usar GUID y el catálogo IDs numéricos; resolver equivalencias en Emby, no por nombres.
