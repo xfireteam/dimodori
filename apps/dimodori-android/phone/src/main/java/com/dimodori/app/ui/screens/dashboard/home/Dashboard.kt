@@ -1813,12 +1813,6 @@ fun Dashboard(
             }
         }
 
-        val weeklyTopState = com.dimodori.app.ui.weeklytop.rememberWeeklyTop(
-            accountKey = sessionSnapshot.activeServerId,
-            serverType = currentServerType,
-            enabled = isTabActive && selectedCategory == HomeCategory.HOME && isNetworkAvailable,
-        )
-
         if (!isNetworkAvailable) {
             if (trackedDownloads.any { it.isOfflineAvailable }) {
                 DownloadsScreen(
@@ -1892,16 +1886,6 @@ fun Dashboard(
                             nextUpQuery.isError ||
                             (nextUpQuery.isLoading && persistedNextUpItems.isNotEmpty())
                         )
-
-                if (selectedCategory == HomeCategory.HOME && isEmbyServer) {
-                    item(key = "weekly_top") {
-                        com.dimodori.app.ui.weeklytop.WeeklyTopSection(
-                            state = weeklyTopState, repository = mediaRepository,
-                            accountKey = sessionSnapshot.activeServerId.orEmpty(),
-                            onItemClick = onNavigateToDetail,
-                        )
-                    }
-                }
 
                 if (ShowMyMediaSection) {
                     item(key = "my_media_section") {

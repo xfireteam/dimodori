@@ -70,7 +70,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 
@@ -276,57 +275,6 @@ class MediaRepository(private val context: Context) {
             override suspend fun add(id: String) = bound { api, _ -> checked(api.downloadRemoteSubtitle(itemId, id)) }
             override suspend fun delete(index: Int) = bound { api, _ -> checked(api.deleteSubtitle(itemId, index)) }
         }, captured.serverType in setOf(ServerType.EMBY, ServerType.JELLYFIN))
-    }
-
-    suspend fun getWeeklyTop(endpoint: String, accountKey: String): WeeklyTopData = withContext(Dispatchers.IO) {
-        val captured = getSessionConfig(resolveRoute = false) ?: throw WeeklyTopProblem("session")
-        if (captured.serverType != ServerType.EMBY) throw WeeklyTopProblem("unsupported")
-        suspend fun checkAccount() {
-            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            val current = getSessionConfig(resolveRoute = false) ?: throw WeeklyTopProblem("session")
-            if (current.logicalServerUrl != captured.logicalServerUrl || current.userId != captured.userId ||
-                current.accessToken != captured.accessToken ||
-                AuthSessionIds.buildServerId(current.logicalServerUrl, current.userId) != accountKey ||
-                !isCurrentConnectionAccount(accountKey)) throw WeeklyTopProblem("session")
-        }
-        suspend fun <T> bound(block: suspend (MediaServerApi) -> T): T {
-            checkAccount()
-            val current = getSessionConfig() ?: throw WeeklyTopProblem("session")
-            checkAccount()
-            val api = NetworkModule.createMediaServerApi(
-                baseUrl = current.serverUrl, accessToken = captured.accessToken,
-                serverType = captured.serverType, timeoutConfig = current.timeoutConfig,
-                authScopeKey = accountKey, allowConnectionRetry = false,
-            )
-            val value = block(api)
-            checkAccount()
-            return value
-        }
-        val serverId = bound { api -> api.getPublicSystemInfo().body()?.id }
-            ?.takeIf { it.isNotBlank() } ?: throw WeeklyTopProblem("identity")
-        checkAccount()
-        val ids = WeeklyTopClient.fetch(
-            endpoint, serverId, captured.logicalServerUrl, captured.userId,
-            captured.accessToken ?: throw WeeklyTopProblem("session"),
-        )
-        checkAccount()
-        suspend fun hydrate(values: List<String>, type: String): List<WeeklyTopItem> {
-            val items = mutableListOf<WeeklyTopItem>()
-            for (id in values) {
-                val response = bound { it.getItemById(captured.userId, id, fields = "UserData,ImageTags") }
-                // Permission or deletion changes since the report must not expose a card.
-                if (response.code() in listOf(403, 404)) continue
-                if (!response.isSuccessful) throw WeeklyTopProblem("unavailable")
-                val item = response.body() ?: throw WeeklyTopProblem("response")
-                if (item.id != id || item.type != type) throw WeeklyTopProblem("response")
-                items += WeeklyTopItem(item, items.size + 1)
-            }
-            return items
-        }
-        val movies = hydrate(ids.movies, "Movie")
-        val series = hydrate(ids.series, "Series")
-        checkAccount()
-        WeeklyTopData(movies, series, ids.generatedAt)
     }
 
     private suspend fun getApiSession(): ApiSession? {
