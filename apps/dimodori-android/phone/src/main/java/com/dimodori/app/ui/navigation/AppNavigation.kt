@@ -1,8 +1,11 @@
 package com.dimodori.app.ui.navigation
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.dimodori.app.ui.components.RouletteFloatingBanner
 import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -60,6 +63,7 @@ fun AppNavigation() {
 
     if (startDestination == null) return
 
+    Box(modifier = Modifier.fillMaxSize()) {
     NavHost(
         navController = navController,
         startDestination = startDestination!!,
@@ -577,4 +581,9 @@ fun AppNavigation() {
                 )
             }
         }
+
+        RouletteFloatingBanner(
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
+    }
 }

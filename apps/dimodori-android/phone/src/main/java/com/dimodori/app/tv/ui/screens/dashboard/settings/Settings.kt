@@ -31,6 +31,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.dimodori.app.ui.components.DimodoriPromotionsMessage
+import com.dimodori.app.ui.components.DimodoriRequestsUrl
+import com.dimodori.app.ui.components.buildDimodoriWhatsAppUrl
+import com.dimodori.app.ui.components.openDimodoriExternalUrl
 import com.dimodori.app.tv.ui.screens.auth.ProfileImageLoader
 import com.dimodori.app.tv.ui.screens.auth.ServerSwitchDialogsHost
 import com.dimodori.app.tv.ui.screens.auth.ServerSwitchViewModel
@@ -137,6 +141,42 @@ fun Settings(
                 QuickActionsRow(
                     onNavigateToPlayerSettings = onNavigateToPlayerSettings
                 )
+            }
+
+            item { SectionLabel("Promociones") }
+            item {
+                SettingsSection {
+                    SettingsItem(
+                        icon = Icons.Rounded.LocalOffer,
+                        title = "Promociones",
+                        subtitle = "Consulta por WhatsApp: ¿Hay promociones?",
+                        accentColor = Color(0xFF25D366),
+                        onClick = {
+                            openDimodoriExternalUrl(
+                                context = context,
+                                url = buildDimodoriWhatsAppUrl(DimodoriPromotionsMessage)
+                            )
+                        }
+                    )
+                }
+            }
+
+            item { SectionLabel("Solicitudes") }
+            item {
+                SettingsSection {
+                    SettingsItem(
+                        icon = Icons.Rounded.AddToQueue,
+                        title = "Solicitudes",
+                        subtitle = "dimodori.com/solicitudes",
+                        accentColor = Color(0xFF38BDF8),
+                        onClick = {
+                            openDimodoriExternalUrl(
+                                context = context,
+                                url = DimodoriRequestsUrl
+                            )
+                        }
+                    )
+                }
             }
 
             item { SectionLabel(stringResource(R.string.settings_preferences)) }
