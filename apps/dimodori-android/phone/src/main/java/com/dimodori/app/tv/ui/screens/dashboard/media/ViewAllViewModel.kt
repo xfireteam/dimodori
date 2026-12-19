@@ -31,7 +31,7 @@ class ViewAllViewModel @Inject constructor(
     val items: StateFlow<List<BaseItemDto>> = _items.asStateFlow()
 
     private var currentPage = 0
-    private val pageSize = 50
+    private val pageSize = 60
     private var totalItems = 0
     private var hasMorePages = true
     private var currentRequestKey: String? = null
@@ -77,6 +77,9 @@ class ViewAllViewModel @Inject constructor(
                         .joinToString("|")
                         .ifBlank { null }
                     val selectedGenreIds = genreId?.takeIf { it.isNotBlank() }
+                    val selectedLetter = _uiState.value.selectedLetter
+                    val nameStartsWith = selectedLetter?.takeIf { it != "#" }
+                    val nameLessThan = if (selectedLetter == "#") "A" else null
                     val isWatchedRequest = parentId == WATCHED_VIEW_ALL_PARENT_ID
                     val result = when (contentType) {
                         ContentType.MOVIES -> if (isWatchedRequest) {
@@ -91,6 +94,8 @@ class ViewAllViewModel @Inject constructor(
                             limit = pageSize,
                             startIndex = currentPage * pageSize,
                             recursive = true,
+                            nameStartsWith = nameStartsWith,
+                            nameLessThan = nameLessThan,
                             fields = "ChildCount,RecursiveItemCount,EpisodeCount,Genres,CommunityRating,CriticRating,ProductionYear,Overview,UserData"
                         )
                         ContentType.SERIES -> if (isWatchedRequest) {
@@ -106,6 +111,8 @@ class ViewAllViewModel @Inject constructor(
                             limit = pageSize,
                             startIndex = currentPage * pageSize,
                             recursive = true,
+                            nameStartsWith = nameStartsWith,
+                            nameLessThan = nameLessThan,
                             fields = "ChildCount,RecursiveItemCount,EpisodeCount,SeriesName,SeriesId,Genres,CommunityRating,CriticRating,ProductionYear,Overview,UserData"
                         )
                         ContentType.EPISODES -> if (isWatchedRequest) {
@@ -120,7 +127,9 @@ class ViewAllViewModel @Inject constructor(
                             limit = pageSize,
                             startIndex = currentPage * pageSize,
                             recursive = true,
-                            fields = "SeriesName,SeriesId,SeasonName,SeasonId,Overview,UserData"
+                            nameStartsWith = nameStartsWith,
+                            nameLessThan = nameLessThan,
+                            fields = "SeriesName,SeriesId,SeasonName,SeasonId,CommunityRating,ProductionYear,Overview,UserData"
                         )
                         ContentType.MOVIES_GENRE -> mediaRepository.getUserItems(
                             parentId = parentId,
@@ -132,6 +141,8 @@ class ViewAllViewModel @Inject constructor(
                             limit = pageSize,
                             startIndex = currentPage * pageSize,
                             recursive = true,
+                            nameStartsWith = nameStartsWith,
+                            nameLessThan = nameLessThan,
                             fields = "ChildCount,RecursiveItemCount,EpisodeCount,Genres,CommunityRating,CriticRating,ProductionYear,Overview,UserData"
                         )
                         ContentType.TVSHOWS_GENRE -> mediaRepository.getUserItems(
@@ -144,6 +155,8 @@ class ViewAllViewModel @Inject constructor(
                             limit = pageSize,
                             startIndex = currentPage * pageSize,
                             recursive = true,
+                            nameStartsWith = nameStartsWith,
+                            nameLessThan = nameLessThan,
                             fields = "ChildCount,RecursiveItemCount,EpisodeCount,SeriesName,SeriesId,Genres,CommunityRating,CriticRating,ProductionYear,Overview,UserData"
                         )
                         ContentType.ALL -> mediaRepository.getUserItems(
@@ -155,6 +168,8 @@ class ViewAllViewModel @Inject constructor(
                             limit = pageSize,
                             startIndex = currentPage * pageSize,
                             recursive = true,
+                            nameStartsWith = nameStartsWith,
+                            nameLessThan = nameLessThan,
                             fields = "ChildCount,RecursiveItemCount,EpisodeCount,SeriesName,SeriesId,Genres,CommunityRating,CriticRating,ProductionYear,Overview,UserData"
                         )
                     }
@@ -228,9 +243,20 @@ class ViewAllViewModel @Inject constructor(
         loadItems(contentType, parentId, refresh = true, genreId = genreId)
     }
 
+    fun selectLetter(letter: String?, contentType: ContentType, parentId: String? = null, genreId: String? = null) {
+        val nextLetter = if (_uiState.value.selectedLetter == letter) null else letter
+        _uiState.value = _uiState.value.copy(
+            selectedLetter = nextLetter,
+            sortBy = if (nextLetter != null) "SortName" else _uiState.value.sortBy,
+            sortOrder = if (nextLetter != null) "Ascending" else _uiState.value.sortOrder
+        )
+        loadItems(contentType, parentId, refresh = true, genreId = genreId)
+    }
+
     fun clearFilters(contentType: ContentType, parentId: String? = null, genreId: String? = null) {
         _uiState.value = _uiState.value.copy(
-            selectedGenres = emptySet()
+            selectedGenres = emptySet(),
+            selectedLetter = null
         )
         loadItems(contentType, parentId, refresh = true, genreId = genreId)
     }
@@ -242,6 +268,7 @@ data class ViewAllUiState(
     val sortBy: String = "DateCreated",
     val sortOrder: String = "Descending",
     val selectedGenres: Set<String> = emptySet(),
+    val selectedLetter: String? = null,
     val totalItems: Int = 0,
     val hasMorePages: Boolean = true
 )

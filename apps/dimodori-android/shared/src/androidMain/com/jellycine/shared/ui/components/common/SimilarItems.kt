@@ -229,20 +229,39 @@ private fun SimilarTitleCard(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            val subtitle = item.productionYear?.toString()
+            val formattedRating = item.communityRating?.takeIf { it > 0f }?.let { rating ->
+                String.format(java.util.Locale.US, "%.1f", rating)
+            }
+            val yearOrType = item.productionYear?.toString()
                 ?: item.type?.takeIf { it.isNotBlank() }
 
-            if (!subtitle.isNullOrBlank()) {
-                Text(
-                    text = subtitle,
-                    fontSize = 12.sp,
-                    lineHeight = 13.sp,
-                    color = Color.White.copy(alpha = 0.7f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
-                )
+            if (formattedRating != null || !yearOrType.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (formattedRating != null) {
+                        Text(
+                            text = "★ $formattedRating",
+                            fontSize = 11.sp,
+                            lineHeight = 13.sp,
+                            color = Color(0xFFF5C518),
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1
+                        )
+                    }
+                    if (!yearOrType.isNullOrBlank()) {
+                        Text(
+                            text = yearOrType,
+                            fontSize = 11.sp,
+                            lineHeight = 13.sp,
+                            color = Color.White.copy(alpha = 0.7f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
         }
     }

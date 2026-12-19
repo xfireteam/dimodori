@@ -158,12 +158,14 @@ fun SearchContainer(
         uiState.movieResults,
         uiState.showResults,
         uiState.episodeResults,
+        uiState.personResults,
         uiState.seerrMovieResults,
         uiState.seerrShowResults
     ) {
         uiState.movieResults.isNotEmpty() ||
             uiState.showResults.isNotEmpty() ||
             uiState.episodeResults.isNotEmpty() ||
+            uiState.personResults.isNotEmpty() ||
             uiState.seerrMovieResults.isNotEmpty() ||
             uiState.seerrShowResults.isNotEmpty()
     }

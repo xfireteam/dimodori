@@ -59,6 +59,8 @@ interface MediaServerApi {
         startIndex: Int? = null,
         filters: String? = null,
         anyProviderIdEquals: String? = null,
+        nameStartsWith: String? = null,
+        nameLessThan: String? = null,
         fields: String? = null,
         enableUserData: Boolean? = null
     ): ApiResponse<QueryResult<BaseItemDto>>
@@ -229,6 +231,13 @@ interface MediaServerApi {
         recursive: Boolean = true,
         limit: Int? = 50,
         fields: String? = "ChildCount,RecursiveItemCount,EpisodeCount,SeriesName,SeriesId,Genres,CommunityRating,ProductionYear,Overview"
+    ): ApiResponse<QueryResult<BaseItemDto>>
+
+    suspend fun searchPersons(
+        userId: String,
+        searchTerm: String,
+        limit: Int? = 20,
+        fields: String? = "PrimaryImageAspectRatio"
     ): ApiResponse<QueryResult<BaseItemDto>>
 
     suspend fun reportPlaybackStart(request: PlaybackStartRequest): ApiResponse<Unit>

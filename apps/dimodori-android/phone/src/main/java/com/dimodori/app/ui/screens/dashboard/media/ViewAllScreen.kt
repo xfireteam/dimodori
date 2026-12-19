@@ -802,14 +802,32 @@ internal fun PosterCard(
                 .padding(horizontal = 4.dp)
         )
 
-        item.productionYear?.let { year ->
-            Text(
-                text = year.toString(),
-                color = Color.White.copy(alpha = 0.6f),
-                fontSize = if (isTablet) 13.sp else 11.sp,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 2.dp)
-            )
+        val formattedRating = item.communityRating?.takeIf { it > 0f }?.let { rating ->
+            String.format(java.util.Locale.US, "%.1f", rating)
+        }
+        val yearText = item.productionYear?.toString()
+        if (formattedRating != null || yearText != null) {
+            Row(
+                modifier = Modifier.padding(top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (formattedRating != null) {
+                    Text(
+                        text = "★ $formattedRating",
+                        color = Color(0xFFF5C518),
+                        fontSize = if (isTablet) 13.sp else 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                if (yearText != null) {
+                    Text(
+                        text = yearText,
+                        color = Color.White.copy(alpha = 0.6f),
+                        fontSize = if (isTablet) 13.sp else 11.sp
+                    )
+                }
+            }
         }
     }
 }

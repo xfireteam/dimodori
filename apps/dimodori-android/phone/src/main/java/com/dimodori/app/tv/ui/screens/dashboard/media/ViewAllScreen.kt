@@ -3,6 +3,7 @@ import com.dimodori.app.tv.ui.focus.*
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import coil3.compose.AsyncImage
@@ -38,12 +40,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import java.util.Locale
 import com.jellycine.shared.util.media.GenreDisplayNames
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -95,12 +99,14 @@ fun ViewAllScreen(
     val filterSignature = remember(
         uiState.sortBy,
         uiState.sortOrder,
-        uiState.selectedGenres
+        uiState.selectedGenres,
+        uiState.selectedLetter
     ) {
         listOf(
             uiState.sortBy,
             uiState.sortOrder,
-            uiState.selectedGenres.toList().sorted().joinToString("|")
+            uiState.selectedGenres.toList().sorted().joinToString("|"),
+            uiState.selectedLetter.orEmpty()
         ).joinToString("::")
     }
     var lastAppliedFilterSignature by rememberSaveable(contentType, parentId, genreId) {
@@ -203,31 +209,48 @@ fun ViewAllScreen(
                     .statusBarsPadding(),
                 color = Color.Black
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = resolvedTitle,
-                            color = Color.White,
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (headerTotalCount > 0) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = stringResource(R.string.view_all_count, displayItems.size, headerTotalCount),
-                                color = Color.White.copy(alpha = 0.7f),
-                                fontSize = 13.sp,
-                                modifier = Modifier.padding(top = 2.dp)
+                                text = resolvedTitle,
+                                color = Color.White,
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
+                            if (headerTotalCount > 0) {
+                                Text(
+                                    text = stringResource(R.string.view_all_count, displayItems.size, headerTotalCount),
+                                    color = Color.White.copy(alpha = 0.7f),
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(top = 2.dp)
+                                )
+                            }
                         }
                     }
+
+                    if (!isWatchedViewAll) {
+                        AlphabetIndexBar(
+                            selectedLetter = uiState.selectedLetter,
+                            onLetterSelected = { letter ->
+                                viewModel.selectLetter(letter, contentType, parentId, genreId)
+                            }
+                        )
+                    }
                 }
+            }
+
+            val gridColumns = if (isWatchedEpisodeViewAll) {
+                GridCells.Adaptive(minSize = 180.dp)
+            } else {
+                GridCells.Adaptive(minSize = 115.dp)
             }
 
             Box(
@@ -236,13 +259,13 @@ fun ViewAllScreen(
                 when {
                     uiState.isLoading && items.isEmpty() -> {
                         LazyVerticalGrid(
-                            columns = GridCells.Fixed(3),
-                            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 120.dp),
+                            columns = gridColumns,
+                            contentPadding = PaddingValues(start = 20.dp, top = 12.dp, end = 20.dp, bottom = 120.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            items(15) {
+                            items(24) {
                                 SkeletonPosterCard()
                             }
                         }
@@ -315,16 +338,16 @@ fun ViewAllScreen(
                     else -> {
                         Box(modifier = Modifier.fillMaxSize()) {
                             LazyVerticalGrid(
-                                columns = GridCells.Fixed(3),
+                                columns = gridColumns,
                                 state = gridState,
                                 contentPadding = PaddingValues(
-                                    start = 16.dp,
-                                    top = 16.dp,
-                                    end = 16.dp,
+                                    start = 20.dp,
+                                    top = 12.dp,
+                                    end = 20.dp,
                                     bottom = 120.dp
                                 ),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
                                 modifier = Modifier.fillMaxSize()
                             ) {
                                 items(
@@ -585,12 +608,12 @@ private fun PosterCard(
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
                 .tvContentFocusObserver(whiteOutlineFocus)
-                .tvContentFocusOutline(item.type, whiteOutlineFocus, RoundedCornerShape(16.dp)),
-            shape = RoundedCornerShape(16.dp),
+                .tvContentFocusOutline(item.type, whiteOutlineFocus, RoundedCornerShape(10.dp)),
+            shape = RoundedCornerShape(10.dp),
             colors = CardDefaults.cardColors(
                 containerColor = Color.Transparent
             ),
-            elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+            elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
             onClick = onClick
         ) {
             Box(
@@ -620,21 +643,21 @@ private fun PosterCard(
                                         Color(0xFF16213E)
                                     )
                                 ),
-                                shape = RoundedCornerShape(16.dp)
+                                shape = RoundedCornerShape(10.dp)
                             ),
                         contentAlignment = Alignment.Center
                     ) {
                         if (isLoading) {
                             CircularProgressIndicator(
                                 color = Color.White.copy(alpha = 0.6f),
-                                modifier = Modifier.size(24.dp),
+                                modifier = Modifier.size(20.dp),
                                 strokeWidth = 2.dp
                             )
                         } else {
                             Text(
                                 text = displayName.take(2).uppercase(),
                                 color = Color.White.copy(alpha = 0.8f),
-                                fontSize = 18.sp,
+                                fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -663,7 +686,7 @@ private fun PosterCard(
                         count = count,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(top = 8.dp, end = 4.dp)
+                            .padding(top = 6.dp, end = 4.dp)
                     )
                 }
 
@@ -678,29 +701,134 @@ private fun PosterCard(
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
         Text(
             text = displayName,
             color = Color.White,
-            fontSize = 13.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
-            maxLines = 2,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
-            lineHeight = 16.sp,
+            lineHeight = 15.sp,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp)
+                .padding(horizontal = 2.dp)
         )
 
-        item.productionYear?.let { year ->
+        val formattedRating = item.communityRating?.takeIf { it > 0f }?.let { rating ->
+            String.format(Locale.US, "%.1f", rating)
+        }
+        val yearText = item.productionYear?.toString()
+        if (formattedRating != null || yearText != null) {
+            Row(
+                modifier = Modifier.padding(top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (formattedRating != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Star,
+                            contentDescription = null,
+                            tint = Color(0xFFF5C518),
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Text(
+                            text = formattedRating,
+                            color = Color.White.copy(alpha = 0.85f),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+                if (yearText != null) {
+                    Text(
+                        text = yearText,
+                        color = Color.White.copy(alpha = 0.6f),
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlphabetIndexBar(
+    selectedLetter: String?,
+    onLetterSelected: (String?) -> Unit
+) {
+    val letters = remember {
+        listOf("#") + ('A'..'Z').map { it.toString() }
+    }
+
+    LazyRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 8.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        item(key = "alpha_all") {
+            AlphabetChip(
+                label = "Todo",
+                selected = selectedLetter == null,
+                onClick = { onLetterSelected(null) }
+            )
+        }
+        items(items = letters, key = { "alpha_$it" }) { letter ->
+            AlphabetChip(
+                label = letter,
+                selected = selectedLetter == letter,
+                onClick = { onLetterSelected(letter) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun AlphabetChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val containerColor = when {
+        focused -> Color.White
+        selected -> Color(0xFF0080FF)
+        else -> Color.White.copy(alpha = 0.08f)
+    }
+    val textColor = when {
+        focused -> Color.Black
+        else -> Color.White
+    }
+
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = containerColor,
+        modifier = Modifier
+            .height(28.dp)
+            .widthIn(min = if (label.length > 1) 46.dp else 28.dp)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+            .focusable()
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = if (label.length > 1) 10.dp else 6.dp)
+        ) {
             Text(
-                text = year.toString(),
-                color = Color.White.copy(alpha = 0.6f),
-                fontSize = 11.sp,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 2.dp)
+                text = label,
+                color = textColor,
+                fontSize = 12.sp,
+                fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1
             )
         }
     }

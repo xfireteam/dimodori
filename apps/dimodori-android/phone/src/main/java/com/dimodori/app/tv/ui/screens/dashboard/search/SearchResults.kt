@@ -137,6 +137,32 @@ fun SearchResultsView(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(24.dp)
     ) {
+        if (uiState.personResults.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Actores y directores",
+                    color = Color.White,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(bottom = 12.dp)
+                )
+            }
+
+            item {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp)
+                ) {
+                    items(uiState.personResults, key = { it.id ?: it.name.orEmpty() }) { person ->
+                        SearchPersonCard(
+                            person = person,
+                            onPersonClick = { onItemClick(person) }
+                        )
+                    }
+                }
+            }
+        }
+
         if (uiState.movieResults.isNotEmpty() || uiState.seerrMovieResults.isNotEmpty()) {
             item {
                 Text(
@@ -440,6 +466,69 @@ private fun SearchSeerrResultCard(
             fontSize = 12.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun SearchPersonCard(
+    person: BaseItemDto,
+    onPersonClick: () -> Unit
+) {
+    val context = LocalContext.current
+    val mediaRepository = remember { MediaRepositoryProvider.getInstance(context) }
+    val imageUrl = rememberImageUrl(
+        itemId = person.id,
+        imageType = "Primary",
+        width = 240,
+        height = 360,
+        quality = 90,
+        mediaRepository = mediaRepository
+    )
+    val personName = person.name ?: stringResource(R.string.search_result_unknown_title)
+
+    Column(
+        modifier = Modifier.width(108.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Card(
+            onClick = onPersonClick,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(144.dp),
+            shape = RoundedCornerShape(12.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF1F1F2E))
+        ) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (!imageUrl.isNullOrBlank()) {
+                    LazyImageLoader(
+                        imageUrl = imageUrl,
+                        contentDescription = personName,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                        cornerRadius = 12
+                    )
+                } else {
+                    Text(
+                        text = personName.take(2).uppercase(),
+                        color = Color.White.copy(alpha = 0.75f),
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Text(
+            text = personName,
+            color = Color.White,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            lineHeight = 16.sp
         )
     }
 }

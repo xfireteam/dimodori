@@ -164,11 +164,11 @@ fun SearchContainer(
     val isSearchActive = searchQuery.isNotEmpty()
     val hasSearchResults = remember(
         uiState.movieResults, uiState.showResults, uiState.episodeResults,
-        uiState.seerrMovieResults, uiState.seerrShowResults
+        uiState.personResults, uiState.seerrMovieResults, uiState.seerrShowResults
     ) {
         uiState.movieResults.isNotEmpty() || uiState.showResults.isNotEmpty() ||
-            uiState.episodeResults.isNotEmpty() || uiState.seerrMovieResults.isNotEmpty() ||
-            uiState.seerrShowResults.isNotEmpty()
+            uiState.episodeResults.isNotEmpty() || uiState.personResults.isNotEmpty() ||
+            uiState.seerrMovieResults.isNotEmpty() || uiState.seerrShowResults.isNotEmpty()
     }
 
     LaunchedEffect(disablePosterEnhancers) { SearchBurstImagePrefetcher.clear() }

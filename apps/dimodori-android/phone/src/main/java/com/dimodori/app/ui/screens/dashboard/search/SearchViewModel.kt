@@ -85,6 +85,7 @@ class SearchViewModel @Inject constructor(
                 movieResults = emptyList(),
                 showResults = emptyList(),
                 episodeResults = emptyList(),
+                personResults = emptyList(),
                 seerrMovieResults = emptyList(),
                 seerrShowResults = emptyList(),
                 isSearching = false,
@@ -147,10 +148,28 @@ class SearchViewModel @Inject constructor(
         ).getOrNull()?.let { items ->
             filterSearchItems(items, query)
         }
-        if (localItems == null) {
+        val personResults = mediaRepository.searchPersons(
+            searchTerm = query,
+            limit = 15
+        ).getOrDefault(emptyList()).let { people ->
+            filterSearchItems(people, query).ifEmpty { people.take(10) }
+        }
+        val resolvedLocalItems = if (localItems.isNullOrEmpty() && personResults.isNotEmpty()) {
+            val topPersonId = personResults.firstOrNull()?.id
+            val personCredits = if (!topPersonId.isNullOrBlank()) {
+                mediaRepository.getItemsForPerson(topPersonId).getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+            personCredits
+        } else {
+            localItems
+        }
+        if (resolvedLocalItems == null && personResults.isEmpty()) {
             if (seerrTitles.isNotEmpty()) {
                 applySearchResults(
                     localItems = emptyList(),
+                    personResults = emptyList(),
                     seerrTitles = seerrTitles,
                     query = query,
                     selectedTypes = selectedTypes
@@ -165,7 +184,8 @@ class SearchViewModel @Inject constructor(
         }
 
         applySearchResults(
-            localItems = localItems,
+            localItems = resolvedLocalItems.orEmpty(),
+            personResults = personResults,
             seerrTitles = seerrTitles,
             query = query,
             selectedTypes = selectedTypes
@@ -314,6 +334,7 @@ class SearchViewModel @Inject constructor(
 
     private fun applySearchResults(
         localItems: List<BaseItemDto>,
+        personResults: List<BaseItemDto>,
         seerrTitles: List<SeerrRecommendationTitle>,
         query: String,
         selectedTypes: Set<SearchMediaType>
@@ -326,6 +347,7 @@ class SearchViewModel @Inject constructor(
             movieResults = movieResults,
             showResults = showResults,
             episodeResults = episodeResults,
+            personResults = personResults.take(15),
             seerrMovieResults = if (SearchMediaType.MOVIE in selectedTypes) {
                 buildSeerrResults(
                     seerrTitles = seerrTitles,
@@ -465,6 +487,7 @@ data class SearchUiState(
     val movieResults: List<BaseItemDto> = emptyList(),
     val showResults: List<BaseItemDto> = emptyList(),
     val episodeResults: List<BaseItemDto> = emptyList(),
+    val personResults: List<BaseItemDto> = emptyList(),
     val seerrMovieResults: List<SeerrRecommendationTitle> = emptyList(),
     val seerrShowResults: List<SeerrRecommendationTitle> = emptyList(),
     val seerrDiscoveryItems: List<BaseItemDto> = emptyList(),

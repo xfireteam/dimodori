@@ -112,6 +112,8 @@ internal class MediaServerApiClient(
         startIndex: Int?,
         filters: String?,
         anyProviderIdEquals: String?,
+        nameStartsWith: String?,
+        nameLessThan: String?,
         fields: String?,
         enableUserData: Boolean?
     ): ApiResponse<QueryResult<BaseItemDto>> = get(
@@ -129,6 +131,8 @@ internal class MediaServerApiClient(
             "startIndex" to startIndex,
             "filters" to filters,
             "AnyProviderIdEquals" to anyProviderIdEquals,
+            "nameStartsWith" to nameStartsWith,
+            "nameLessThan" to nameLessThan,
             "fields" to fields,
             "EnableUserData" to enableUserData
         )
@@ -448,6 +452,21 @@ internal class MediaServerApiClient(
             "nameStartsWith" to nameStartsWith,
             "includeItemTypes" to includeItemTypes,
             "recursive" to recursive,
+            "limit" to limit,
+            "fields" to fields
+        )
+    )
+
+    override suspend fun searchPersons(
+        userId: String,
+        searchTerm: String,
+        limit: Int?,
+        fields: String?
+    ): ApiResponse<QueryResult<BaseItemDto>> = get(
+        endpoint = "Persons",
+        queryParameters = listOf(
+            "userId" to userId,
+            "searchTerm" to searchTerm,
             "limit" to limit,
             "fields" to fields
         )

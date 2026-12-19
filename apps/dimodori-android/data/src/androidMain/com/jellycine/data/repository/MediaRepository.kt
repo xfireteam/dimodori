@@ -696,28 +696,28 @@ class MediaRepository(private val context: Context) {
                 return Result.success(emptyList())
             }
 
+            val embeddedVersions = item.localMediaVersions()
             val providerLookup = item.localVersionLookup()
-                ?: return Result.success(listOf(item))
-
-            val result = getUserItems(
-                includeItemTypes = itemType,
-                recursive = true,
-                anyProviderIdEquals = providerLookup,
-                limit = 100,
-                fields = "MediaStreams,MediaSources,UserData"
-            )
-
-            if (result.isFailure) {
-                return Result.failure(result.exceptionOrNull() ?: Exception("Failed to fetch local versions"))
+            val remoteItems = if (providerLookup != null) {
+                getUserItems(
+                    includeItemTypes = itemType,
+                    recursive = true,
+                    anyProviderIdEquals = providerLookup,
+                    limit = 100,
+                    fields = "MediaStreams,MediaSources,UserData"
+                ).getOrNull()?.items.orEmpty()
+            } else {
+                emptyList()
             }
 
-            val versions = (item.localMediaVersions() + listOf(item) + result.getOrThrow().items.orEmpty())
+            val versions = (embeddedVersions + listOf(item) + remoteItems)
                 .filter { candidate ->
                     candidate.id != null &&
                         candidate.type.equals(itemType, ignoreCase = true)
                 }
                 .distinctBy { version ->
                     version.mediaSources.orEmpty().firstOrNull()?.path?.lowercase()
+                        ?: version.mediaSources.orEmpty().firstOrNull()?.id?.lowercase()
                         ?: version.id.orEmpty()
                 }
 
@@ -783,6 +783,8 @@ class MediaRepository(private val context: Context) {
         startIndex: Int? = null,
         filters: String? = null,
         anyProviderIdEquals: String? = null,
+        nameStartsWith: String? = null,
+        nameLessThan: String? = null,
         fields: String? = "ChildCount,RecursiveItemCount,EpisodeCount,Genres,CommunityRating,ProductionYear,OfficialRating,Overview",
         enableUserData: Boolean? = null
     ): Result<QueryResult<BaseItemDto>> {
@@ -804,6 +806,8 @@ class MediaRepository(private val context: Context) {
                 startIndex = startIndex,
                 filters = filters,
                 anyProviderIdEquals = anyProviderIdEquals,
+                nameStartsWith = nameStartsWith,
+                nameLessThan = nameLessThan,
                 fields = fields,
                 enableUserData = enableUserData
             )
@@ -2298,6 +2302,47 @@ class MediaRepository(private val context: Context) {
             Result.failure(Exception(string(R.string.media_error_search_items_failed, 0, "Search timed out")))
         } else {
             Result.success(items)
+        }
+    }
+
+    suspend fun searchPersons(
+        searchTerm: String,
+        limit: Int = 20
+    ): Result<List<BaseItemDto>> {
+        return try {
+            val api = getApi() ?: return Result.failure(Exception(string(R.string.data_error_api_not_available)))
+            val userId = getUserId() ?: return Result.failure(Exception(string(R.string.data_error_user_id_not_available)))
+
+            var response = api.searchPersons(
+                userId = userId,
+                searchTerm = searchTerm,
+                limit = limit
+            )
+
+            if (!response.isSuccessful || response.body()?.items.isNullOrEmpty()) {
+                response = api.searchItems(
+                    userId = userId,
+                    searchTerm = searchTerm,
+                    includeItemTypes = "Person",
+                    recursive = true,
+                    limit = limit,
+                    fields = "PrimaryImageAspectRatio"
+                )
+            }
+
+            if (response.isSuccessful && response.body() != null) {
+                val persons = response.body()!!.items.orEmpty()
+                    .filter { !it.id.isNullOrBlank() && !it.name.isNullOrBlank() }
+                    .map { person ->
+                        if (person.type.isNullOrBlank()) person.copy(type = "Person") else person
+                    }
+                    .distinctBy { it.id }
+                Result.success(persons)
+            } else {
+                Result.success(emptyList())
+            }
+        } catch (e: Exception) {
+            Result.success(emptyList())
         }
     }
 

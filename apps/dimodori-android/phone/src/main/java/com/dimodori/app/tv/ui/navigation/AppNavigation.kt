@@ -229,7 +229,11 @@ fun AppNavigation() {
                     },
                     onNavigateToDetail = { item ->
                         item.id?.let { itemId ->
-                            navController.navigate("detail/$itemId?mergeVersions=true")
+                            if (item.type.equals("Person", ignoreCase = true)) {
+                                navController.navigate("person/$itemId")
+                            } else {
+                                navController.navigate("detail/$itemId?mergeVersions=true")
+                            }
                         }
                     },
                     onNavigateToMergedDetail = { item ->

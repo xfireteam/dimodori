@@ -40,10 +40,21 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jellycine.shared.R
+import com.dimodori.app.tv.ui.focus.rememberTvContentFocus
+import com.dimodori.app.tv.ui.focus.tvContentFocusObserver
+import com.dimodori.app.tv.ui.focus.tvContentFocusOutline
 import com.dimodori.app.tv.ui.screens.dashboard.home.UserProfileAvatar
 import com.dimodori.app.tv.ui.screens.dashboard.home.LibraryItemCard
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextAlign
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.jellycine.shared.util.image.disableEmbyPosterEnhancers
+import kotlinx.coroutines.flow.first
+import java.util.Locale
 import com.jellycine.data.model.BaseItemDto
 import com.jellycine.data.model.RecommendationDto
 import com.jellycine.data.model.title
@@ -480,8 +491,8 @@ private fun RecommendationRail(
         }
 
         LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
         ) {
             itemsIndexed(
                 items = section.items,
@@ -489,13 +500,147 @@ private fun RecommendationRail(
                     "${item.id ?: item.name ?: section.title}_$index"
                 }
             ) { _, item ->
-                LibraryItemCard(
-                    item = item,
-                    mediaRepository = mediaRepository,
-                    disableImageEnhancers = disablePosterEnhancers || isWatchedFeed,
-                    watchedFeedStyle = isWatchedFeed,
-                    onClick = { onItemClick(item) }
-                )
+                if (isWatchedFeed) {
+                    LibraryItemCard(
+                        item = item,
+                        mediaRepository = mediaRepository,
+                        disableImageEnhancers = true,
+                        watchedFeedStyle = true,
+                        onClick = { onItemClick(item) }
+                    )
+                } else {
+                    RecommendationPosterTile(
+                        item = item,
+                        mediaRepository = mediaRepository,
+                        disablePosterEnhancers = disablePosterEnhancers,
+                        onClick = { onItemClick(item) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecommendationPosterTile(
+    item: BaseItemDto,
+    mediaRepository: MediaRepository,
+    disablePosterEnhancers: Boolean,
+    onClick: () -> Unit
+) {
+    val whiteOutlineFocus = rememberTvContentFocus()
+    val context = LocalContext.current
+    var imageUrl by remember(item.id, disablePosterEnhancers) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(item.id, disablePosterEnhancers) {
+        val itemId = item.id ?: return@LaunchedEffect
+        val targetId = if (item.type == "Episode" && !item.seriesId.isNullOrBlank()) {
+            item.seriesId ?: itemId
+        } else {
+            itemId
+        }
+        imageUrl = runCatching {
+            mediaRepository.getImageUrl(
+                itemId = targetId,
+                width = 240,
+                height = 360,
+                quality = 90,
+                enableImageEnhancers = !disablePosterEnhancers
+            ).first()
+        }.getOrNull()
+    }
+
+    val displayName = if (item.type == "Episode" && !item.seriesName.isNullOrBlank()) {
+        item.seriesName!!
+    } else {
+        item.name ?: stringResource(R.string.search_result_unknown_title)
+    }
+
+    Column(
+        modifier = Modifier.width(115.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(2f / 3f)
+                .tvContentFocusObserver(whiteOutlineFocus)
+                .tvContentFocusOutline(item.type, whiteOutlineFocus, RoundedCornerShape(10.dp)),
+            shape = RoundedCornerShape(10.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF1A1A2E)),
+            onClick = onClick
+        ) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (imageUrl != null) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(imageUrl)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = displayName,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                } else {
+                    Text(
+                        text = displayName.take(2).uppercase(),
+                        color = Color.White.copy(alpha = 0.7f),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(5.dp))
+
+        Text(
+            text = displayName,
+            color = Color.White,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        val formattedRating = item.communityRating?.takeIf { it > 0f }?.let { rating ->
+            String.format(Locale.US, "%.1f", rating)
+        }
+        val yearText = item.productionYear?.toString()
+        if (formattedRating != null || yearText != null) {
+            Row(
+                modifier = Modifier.padding(top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (formattedRating != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Star,
+                            contentDescription = null,
+                            tint = Color(0xFFF5C518),
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Text(
+                            text = formattedRating,
+                            color = Color.White.copy(alpha = 0.85f),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+                if (yearText != null) {
+                    Text(
+                        text = yearText,
+                        color = Color.White.copy(alpha = 0.6f),
+                        fontSize = 11.sp
+                    )
+                }
             }
         }
     }

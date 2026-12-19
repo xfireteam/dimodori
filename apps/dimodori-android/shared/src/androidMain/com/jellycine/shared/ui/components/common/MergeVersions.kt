@@ -80,16 +80,33 @@ private fun BaseItemDto.localVersionVideoLabel(
     smallFileSizeLabel: String
 ): String {
     val activeSources = activeDetailMediaSources()
+    val primarySource = inlinePrimaryMediaSource(activeSources)
     val streams = activeSources
         .flatMap { source -> source.mediaStreams.orEmpty() }
         .ifEmpty { mediaStreams.orEmpty() }
     val videoTitle = videoOptionLabels(streams).firstOrNull() ?: videoFallbackLabel
+    val versionTag = primarySource?.name
+        ?.trim()
+        ?.let { raw ->
+            val itemTitle = name?.trim().orEmpty()
+            val stripped = if (itemTitle.isNotBlank() && raw.startsWith("$itemTitle - ", ignoreCase = true)) {
+                raw.substring(itemTitle.length + 3).trim()
+            } else {
+                raw
+            }
+            stripped.takeIf { candidate ->
+                candidate.isNotBlank() &&
+                    !candidate.equals(itemTitle, ignoreCase = true) &&
+                    !candidate.equals(videoTitle, ignoreCase = true)
+            }
+        }
     val inlineText = buildInlineText(
         mediaSources = activeSources,
         streams = streams,
         smallFileSizeLabel = smallFileSizeLabel
     )
-    return listOfNotNull(videoTitle, inlineText)
+    val head = if (!versionTag.isNullOrBlank()) "$versionTag · $videoTitle" else videoTitle
+    return listOfNotNull(head, inlineText)
         .filter { it.isNotBlank() }
         .joinToString(" / ")
 }
