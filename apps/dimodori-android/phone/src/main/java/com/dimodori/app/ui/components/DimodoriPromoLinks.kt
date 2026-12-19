@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import com.jellycine.shared.R
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Calendar
 import kotlin.math.abs
 import kotlin.math.sign
 
@@ -66,6 +67,23 @@ internal const val DimodoriWhatsAppBaseUrl = "https://wa.me/17869365291"
 internal const val DimodoriPromotionsMessage = "¿Hay promociones?"
 internal const val DimodoriRouletteMessage = "Me gustaría jugar a la ruleta."
 internal const val DimodoriRequestsUrl = "https://dimodori.com/solicitudes"
+
+private const val PromoPrefsName = "dimodori_promo_prefs"
+private const val KeyRouletteLastShownMonth = "roulette_last_shown_month"
+
+private fun currentYearMonthKey(): Int {
+    val calendar = Calendar.getInstance()
+    return calendar.get(Calendar.YEAR) * 100 + (calendar.get(Calendar.MONTH) + 1)
+}
+
+private fun shouldShowRouletteBannerThisMonth(context: Context): Boolean {
+    val prefs = context.getSharedPreferences(PromoPrefsName, Context.MODE_PRIVATE)
+    val currentMonth = currentYearMonthKey()
+    val lastShownMonth = prefs.getInt(KeyRouletteLastShownMonth, -1)
+    if (lastShownMonth == currentMonth) return false
+    prefs.edit().putInt(KeyRouletteLastShownMonth, currentMonth).apply()
+    return true
+}
 
 internal fun buildDimodoriWhatsAppUrl(message: String): String =
     "$DimodoriWhatsAppBaseUrl?text=${Uri.encode(message)}"
@@ -93,7 +111,9 @@ fun RouletteFloatingBanner(
     val dismissThresholdPx = remember(density) { with(density) { 84.dp.toPx() } }
     val flingTargetPx = remember(density) { with(density) { 420.dp.toPx() } }
 
-    var visible by rememberSaveable { mutableStateOf(true) }
+    var visible by rememberSaveable {
+        mutableStateOf(shouldShowRouletteBannerThisMonth(context))
+    }
     val offsetX = remember { Animatable(0f) }
 
     LaunchedEffect(visible) {
