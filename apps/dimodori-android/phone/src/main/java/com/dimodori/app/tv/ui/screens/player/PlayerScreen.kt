@@ -118,7 +118,6 @@ fun PlayerScreen(
     var showSubtitleTrackDialog by remember { mutableStateOf(false) }
     var showStreamingQualityDialog by remember { mutableStateOf(false) }
     var showAudioTranscodingDialog by remember { mutableStateOf(false) }
-    var pendingStreamingQualitySelection by remember { mutableStateOf<String?>(null) }
     var showMediaInfo by remember { mutableStateOf(false) }
     val mediaInfoSnapshot = remember(showMediaInfo, viewModel) {
         if (showMediaInfo) viewModel.getMediaMetadataInfo() else null
@@ -342,7 +341,6 @@ fun PlayerScreen(
         val qualityChanged = selectedQuality.isNotEmpty() && selectedQuality != currentStreamingQuality
         val audioModeChanged = audioMode != currentAudioTranscodeMode
 
-        pendingStreamingQualitySelection = null
         showStreamingQualityDialog = false
         showAudioTranscodingDialog = false
 
@@ -377,31 +375,14 @@ fun PlayerScreen(
         initializedMediaId = mediaId
     }
 
+    // The quality applies at once and keeps the current audio mode (also editable in Settings).
     val applyStreamingQualitySelection: (String) -> Unit = { selectedQuality ->
-        if (!playerState.isVideoTranscodingAllowed) {
-            pendingStreamingQualitySelection = null
-            showAudioTranscodingDialog = false
-            showStreamingQualityDialog = false
+        if (playerState.isVideoTranscodingAllowed) {
+            applyPlaybackSettingsSelection(selectedQuality, currentAudioTranscodeMode)
         } else {
-            val selection = selectedQuality.trim()
-            if (selection.isEmpty()) {
-                pendingStreamingQualitySelection = null
-                showAudioTranscodingDialog = false
-                showStreamingQualityDialog = false
-            } else {
-                val needsAudioPrompt = playerState.isAudioTranscodingAllowed
-
-                if (needsAudioPrompt) {
-                    pendingStreamingQualitySelection = selection
-                    showStreamingQualityDialog = false
-                    showAudioTranscodingDialog = true
-                } else {
-                    applyPlaybackSettingsSelection(selection, currentAudioTranscodeMode)
-                }
-            }
+            showStreamingQualityDialog = false
         }
     }
-
 
     LaunchedEffect(
         uiState.controlsVisible,
@@ -428,12 +409,10 @@ fun PlayerScreen(
         playerState.isAudioTranscodingAllowed
     ) {
         if (!playerState.isVideoTranscodingAllowed) {
-            pendingStreamingQualitySelection = null
             showAudioTranscodingDialog = false
             showStreamingQualityDialog = false
         }
         if (!playerState.isAudioTranscodingAllowed) {
-            pendingStreamingQualitySelection = null
             showAudioTranscodingDialog = false
         }
     }
@@ -597,7 +576,6 @@ fun PlayerScreen(
                     if (playerState.isVideoTranscodingAllowed) {
                         showStreamingQualityDialog = true
                     } else if (playerState.isAudioTranscodingAllowed) {
-                        pendingStreamingQualitySelection = null
                         showAudioTranscodingDialog = true
                     }
                 },
@@ -810,11 +788,10 @@ fun PlayerScreen(
             isVisible = showAudioTranscodingDialog && playerState.isAudioTranscodingAllowed,
             currentMode = currentAudioTranscodeMode,
             onModeSelected = { selectedMode ->
-                val targetQuality = pendingStreamingQualitySelection ?: currentStreamingQuality
+                val targetQuality = currentStreamingQuality
                 applyPlaybackSettingsSelection(targetQuality, selectedMode)
             },
             onDismiss = {
-                pendingStreamingQualitySelection = null
                 showAudioTranscodingDialog = false
             }
         )

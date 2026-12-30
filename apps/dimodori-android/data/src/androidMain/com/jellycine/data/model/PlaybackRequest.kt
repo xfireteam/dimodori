@@ -209,7 +209,7 @@ internal object PlaybackUrlBuilder {
                     if (mediaSource.isRemote == true) {
                         Log.i("PlaybackUrlBuilder", "Remote source: server transcode selected")
                     }
-                    val selectedTranscodingUrl = if (authContext.serverType == ServerType.JELLYFIN) {
+                    val serverSelectedUrl = if (authContext.serverType == ServerType.JELLYFIN) {
                         resolvedTranscodingUrl
                     } else {
                         applyTranscodingSelectionOverrides(
@@ -220,6 +220,8 @@ internal object PlaybackUrlBuilder {
                             preserveOriginalVideo = !hasQualityCap && needsAudioTranscoding
                         )
                     }
+                    // The server only receives the bitrate cap; the chosen resolution goes here.
+                    val selectedTranscodingUrl = withMaxHeight(serverSelectedUrl, options.maxStreamingHeight)
                     return Result.success(
                         appendToken(
                             url = selectedTranscodingUrl,
@@ -287,6 +289,18 @@ internal object PlaybackUrlBuilder {
         } catch (error: Exception) {
             Result.failure(error)
         }
+    }
+
+    private fun withMaxHeight(streamingUrl: String, maxHeight: Int?): String {
+        if (maxHeight == null || maxHeight <= 0) return streamingUrl
+        val sourceUri = Uri.parse(streamingUrl)
+        val builder = sourceUri.buildUpon().clearQuery()
+        sourceUri.queryParameterNames
+            .filterNot { it.equals("MaxHeight", ignoreCase = true) }
+            .forEach { name ->
+                sourceUri.getQueryParameters(name).forEach { builder.appendQueryParameter(name, it) }
+            }
+        return builder.appendQueryParameter("MaxHeight", maxHeight.toString()).build().toString()
     }
 
     private fun normalizeSubtitleStreamIndex(subtitleStreamIndex: Int?): Int? {
