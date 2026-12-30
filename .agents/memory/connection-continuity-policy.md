@@ -33,8 +33,10 @@ un servidor bajo otro (parecen clonados).
 En diciembre de 2026 los puertos públicos sólo respondían por HTTP,
 así que HTTPS es preferencia con respaldo HTTP heredado, no un requisito.
 
-La red local por HTTP exige que el usuario confirme que está en casa, sin permiso
-de ubicación: en WiFi la confirmación dura lo que dure la conexión.
-**Why:** el usuario descartó el permiso para no cumplir la política de ubicación de
-Google Play. **How to apply:** no volver a pedirlo para reconocer redes. Un error de
-certificado nunca degrada a HTTP y el HTTP público nuevo se limita a DIMODORI.
+La ruta por red local de los servidores DIMODORI se retiró: se conecta sólo por
+dominio (HTTPS y, durante la transición, HTTP).
+**Why:** el usuario muda los servidores y puso delante un VPS con HTTPS; no quiso
+ni el permiso de ubicación ni el botón para confirmar la red. **How to apply:** no
+reintroducir rutas LAN; las sesiones antiguas guardadas con IP local pasan al
+dominio. Un error de certificado nunca degrada a HTTP, así que el certificado
+debe cubrir todos los dominios que usa la app.

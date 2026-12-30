@@ -1,6 +1,5 @@
 package com.dimodori.app.ui.screens.auth
 
-import com.dimodori.app.ui.components.TrustNetworkDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
@@ -114,9 +113,6 @@ fun AuthScreen(
         ServerSwitchViewModel(context.applicationContext as android.app.Application)
     }
     val uiState by authViewModel.uiState.collectAsState()
-    if (uiState.networkTrustNeeded) {
-        TrustNetworkDialog(onDismiss = authViewModel::dismissNetworkTrust)
-    }
     val serverSwitchUiState by serverSwitchViewModel.uiState.collectAsState()
     val sessionSnapshot by authRepository.observeActiveSession().collectAsState(
         initial = authRepository.getActiveSessionSnapshot()
@@ -304,12 +300,7 @@ fun AuthScreen(
                             authViewModel.updateServerUrl(it)
                         },
                         onConnect = {
-                            val localFallbackUrl = if (isManualConnection) {
-                                null
-                            } else {
-                                presetServers.first { it.key == selectedPresetKey }.localUrl
-                            }
-                            authViewModel.connectToServer(localFallbackUrl) { url, name ->
+                            authViewModel.connectToServer { url, name ->
                                 selectedServerUrl = url
                                 selectedServerName = name
                                 currentStep = AuthStep.LOGIN

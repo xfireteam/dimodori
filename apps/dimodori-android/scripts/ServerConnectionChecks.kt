@@ -76,25 +76,20 @@ fun main() {
     // The retired address still names S3 BASIC but is never a route.
     val retired = "http://192.168.0.236:8104"
     expect(sameLogicalServer(retired, "http://dimodori.lat:8104"))
-    expect(accountRoutes(retired, lanTrusted = true).none { "192.168.0.236" in it })
+    expect(accountRoutes(retired).none { "192.168.0.236" in it })
 
-    // A private address range alone never enables the LAN.
-    expect(accountRoutes("http://dimodori.lat:8100").none(::isLocalRoute))
+    // Registered home addresses are never routes: DIMODORI is reached through its domains.
     val home = "http://192.168.0.246:8100"
-    for (logical in listOf("http://dimodori.lat:8100", "https://dimodori.lat:8100")) {
-        val trusted = accountRoutes(logical, httpsVerified = logical.startsWith("https"), lanTrusted = true)
-        expect(trusted.first() == home)
-        if (logical.startsWith("https")) {
-            expect(trusted.filterNot(::isLocalRoute).all { it.startsWith("https://") })
-        }
+    for (logical in listOf(home, "http://dimodori.lat:8100", "https://dimodori.lat:8100")) {
+        expect(accountRoutes(logical).isNotEmpty() && accountRoutes(logical).none(::isLocalRoute))
     }
     expect(accountRoutes("http://dimodori.lat:8100", httpsVerified = true).all { it.startsWith("https://") })
     expect(accountRoutes("https://a.invalid").all { it.startsWith("https://") })
 
     fun ok(url: String) = ProbeResult(RouteProof(url, id, "EMBY", serverName = "S1"))
     val asked = mutableListOf<String>()
-    fun discover(entered: String, seen: Boolean = false, trusted: Boolean = false, https: ProbeProblem?) =
-        discoverServer(entered, seen, trusted) { url ->
+    fun discover(entered: String, seen: Boolean = false, https: ProbeProblem?) =
+        discoverServer(entered, seen) { url ->
             asked.add(url)
             if (url.startsWith("https://") && https != null) ProbeResult(problem = https) else ok(url)
         }
@@ -110,9 +105,9 @@ fun main() {
     expect(asked.none { it.startsWith("http://") })
     expect(discover("http://a.invalid:8096", https = null).proof != null)
     asked.clear()
-    expect(discover(home, https = null).problem == ProbeProblem.UNTRUSTED_LAN)
-    expect(asked.isEmpty())
-    expect(discover(home, trusted = true, https = null).proof?.baseUrl == home)
+    asked.clear()
+    expect(discover(home, https = null).proof?.baseUrl == "https://dimodori.lat:8100")
+    expect(asked.none { "192.168." in it })
     // Unreachable roots are asked once; /emby is not retried.
     asked.clear()
     discover(preset, https = ProbeProblem.TIMEOUT)
@@ -144,10 +139,10 @@ fun main() {
     expect(safeRedirectBase("http://a.invalid", "https://evil.invalid/System/Info/Public") == null)
     expect(safeRedirectBase("http://a.invalid:8096", "https://a.invalid:9/System/Info/Public") == null)
     expect(safeRedirectBase("http://a.invalid", "https://a.invalid/login") == null)
-    // Registered LAN addresses need the verified name.
-    val s2 = RouteProof(home, id, "EMBY", serverName = "S2")
-    expect(selectVerifiedRoute(listOf(home), id, "EMBY", "S1") { s2 } == null)
-    expect(selectVerifiedRoute(listOf(home), id, "EMBY", "") { s2 } == null)
-    expect(selectVerifiedRoute(listOf(home), id, "EMBY", "S2") { s2 } == s2)
+    // Manual private addresses still need the verified name.
+    val manualHome = "http://192.168.1.10:8096"
+    val s2 = RouteProof(manualHome, id, "EMBY", serverName = "S2")
+    expect(selectVerifiedRoute(listOf(manualHome), id, "EMBY", "S1") { s2 } == null)
+    expect(selectVerifiedRoute(listOf(manualHome), id, "EMBY", "S2") { s2 } == s2)
     println("$checks production route-policy checks passed")
 }

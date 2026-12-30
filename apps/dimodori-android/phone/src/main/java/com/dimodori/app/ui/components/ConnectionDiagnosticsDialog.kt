@@ -18,7 +18,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.jellycine.data.network.ConnectionDiagnostic
-import com.jellycine.data.network.TrustedNetworks
 import com.jellycine.data.repository.MediaRepositoryProvider
 import kotlinx.coroutines.CancellationException
 
@@ -69,13 +68,6 @@ fun ConnectionDiagnosticsDialog(serverName: String, onDismiss: () -> Unit) {
                     Text("Certificado: ${value.certificate}")
                     Text("Último error: ${value.lastError ?: "Ninguno"}")
                 }
-                val trusted = remember(attempt) { TrustedNetworks.isCurrentTrusted(context) }
-                Text("Red local: ${if (trusted) "Activada" else "No confirmada (se usa la ruta pública)"}")
-                if (!trusted) TrustCurrentNetworkButton(onChanged = { attempt++ })
-                else TextButton(onClick = {
-                    TrustedNetworks.forgetAll(context)
-                    attempt++
-                }) { Text("Dejar de usar la red local") }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Cerrar") } },

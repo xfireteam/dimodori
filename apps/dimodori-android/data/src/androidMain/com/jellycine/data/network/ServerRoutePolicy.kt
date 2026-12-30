@@ -26,6 +26,10 @@ object KnownServerRoutes {
 
     fun isRegisteredLan(url: String): Boolean = isLocalRoute(url) && pairFor(url) != null
 
+    /** Saved or typed home-network addresses of DIMODORI servers now use the public domain. */
+    fun publicAddress(url: String): String? =
+        if (isRegisteredLan(url)) pairFor(url)?.publicUrl else routeBase(url)
+
     /** A logical server is an authorized domain or registered LAN address plus its port. */
     fun pairFor(url: String): ServerRoutePair? {
         val key = authorityKey(url) ?: return null
@@ -90,7 +94,6 @@ enum class ProbeProblem(val message: String) {
     HTTP("El servidor respondió con un error HTTP."),
     REDIRECT("Se bloqueó una redirección no segura o repetida."),
     NOT_MEDIA_SERVER("La dirección no corresponde a un servidor compatible."),
-    UNTRUSTED_LAN("La conexión local solo se usa después de confirmar que estás en tu casa."),
     HTTP_NOT_ALLOWED("Este servidor requiere HTTPS: HTTP solo se admite en los servidores autorizados de DIMODORI.")
 }
 
@@ -142,13 +145,10 @@ fun probeInOrder(candidates: List<String>, probe: (String) -> ProbeResult): (Str
 fun discoverServer(
     entered: String,
     httpsSeen: Boolean,
-    lanTrusted: Boolean,
     probe: (String) -> ProbeResult
 ): ProbeResult {
-    val base = routeBase(entered) ?: return ProbeResult(problem = ProbeProblem.NOT_MEDIA_SERVER)
-    if (KnownServerRoutes.isRegisteredLan(base) && !lanTrusted) {
-        return ProbeResult(problem = ProbeProblem.UNTRUSTED_LAN)
-    }
+    val base = KnownServerRoutes.publicAddress(entered)
+        ?: return ProbeResult(problem = ProbeProblem.NOT_MEDIA_SERVER)
     val httpAllowed = base.startsWith("http://") &&
         (isLocalRoute(base) || (KnownServerRoutes.pairFor(base) != null && !httpsSeen))
     val secure = listOfNotNull(httpsVariant(base), base.takeIf { it.startsWith("https://") })
@@ -167,16 +167,14 @@ fun discoverServer(
 }
 
 /**
- * Ordered routes of one account: LAN, then HTTPS, then legacy HTTP. The account identity is
- * its logical address; the transport is chosen here. A registered LAN address is used only on
- * a trusted network, whatever scheme the account was created with. Public HTTP is never used
- * by an account created or already verified over HTTPS.
+ * Ordered routes of one account: HTTPS, then legacy HTTP. The account identity is its
+ * logical address; the transport is chosen here. DIMODORI servers are reached through their
+ * domains only. Public HTTP is never used by an account created or already verified over HTTPS.
  */
 fun accountRoutes(
     logical: String,
     learned: List<String> = emptyList(),
-    httpsVerified: Boolean = false,
-    lanTrusted: Boolean = false
+    httpsVerified: Boolean = false
 ): List<String> {
     val base = routeBase(logical) ?: return emptyList()
     val pair = KnownServerRoutes.pairFor(base)
@@ -185,15 +183,11 @@ fun accountRoutes(
         val port = URI(pair.publicUrl).port
         val own = URI(base).host.lowercase()
         val hosts = KnownServerRoutes.publicHosts.sortedByDescending { it == own }
-        listOfNotNull(pair.localUrl.takeIf { lanTrusted }) + hosts.map { "http://$it:$port" }
+        hosts.map { "http://$it:$port" }
     }
     return roots.flatMap { listOfNotNull(httpsVariant(it), routeBase(it)) }
         .flatMap(::withEmbyPath)
-        .filter { route ->
-            route.startsWith("https://") || !secureOnly ||
-                // Authorized home address of a DIMODORI server on a trusted network.
-                (pair != null && isLocalRoute(route))
-        }
+        .filter { it.startsWith("https://") || !secureOnly }
         .distinct()
         .sortedBy { if (isLocalRoute(it)) 0 else if (it.startsWith("https://")) 1 else 2 }
 }
@@ -284,9 +278,9 @@ fun selectVerifiedRoute(
             proof.serverType == expectedType && routeBase(proof.requestedUrl) == base &&
             // A moved address is only accepted as a safe redirect of the one that was asked.
             safeRedirectBase(base, "${proof.baseUrl}$PUBLIC_INFO_PATH") == routeBase(proof.baseUrl) &&
-            // Shared ids: a registered LAN address must announce the already verified name.
+            // Shared ids: a manual private address must announce the already verified name.
             (!isLocalRoute(base) || (expectedName.isNotBlank() && proof.serverName == expectedName) ||
-                (expectedName.isBlank() && !KnownServerRoutes.isRegisteredLan(base)))) return proof
+                expectedName.isBlank())) return proof
     }
     return null
 }

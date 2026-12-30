@@ -12,7 +12,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
-import com.jellycine.data.network.ProbeProblem
 import com.jellycine.data.network.ServerDiscoveryException
 
 class AuthScreenViewModel(application: Application) : AndroidViewModel(application) {
@@ -52,12 +51,7 @@ class AuthScreenViewModel(application: Application) : AndroidViewModel(applicati
         _uiState.value = _uiState.value.copy(loginErrorMessage = mapLoginError(error))
     }
     
-    fun dismissNetworkTrust() {
-        _uiState.value = _uiState.value.copy(networkTrustNeeded = false)
-    }
-
     fun connectToServer(
-        localFallbackUrl: String? = null,
         onSuccess: (serverUrl: String, serverName: String?) -> Unit
     ) {
         val currentState = _uiState.value
@@ -75,27 +69,8 @@ class AuthScreenViewModel(application: Application) : AndroidViewModel(applicati
         )
         
         viewModelScope.launch {
-            var connectedUrl = currentState.serverUrl
-            var result = authRepository.testServerConnection(connectedUrl)
-
-            val fallbackUrl = localFallbackUrl
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() && it != connectedUrl }
-            // A rejected certificate stops here: no other address is tried.
-            val rejected = (result.exceptionOrNull() as? ServerDiscoveryException)
-                ?.problem == ProbeProblem.CERTIFICATE
-            if (result.isFailure && !rejected && fallbackUrl != null) {
-                connectedUrl = fallbackUrl
-                val primary = result
-                result = authRepository.testServerConnection(connectedUrl)
-                val untrusted = (result.exceptionOrNull() as? ServerDiscoveryException)
-                    ?.problem == ProbeProblem.UNTRUSTED_LAN
-                if (untrusted) {
-                    // Keep the public address error and offer to trust the home network.
-                    _uiState.value = _uiState.value.copy(networkTrustNeeded = true)
-                    result = primary
-                }
-            }
+            val connectedUrl = currentState.serverUrl
+            val result = authRepository.testServerConnection(connectedUrl)
             
             result.fold(
                 onSuccess = { serverInfo ->
@@ -316,7 +291,6 @@ class AuthScreenViewModel(application: Application) : AndroidViewModel(applicati
 }
 
 data class AuthScreenUiState(
-    val networkTrustNeeded: Boolean = false,
     // Server connection state
     val serverUrl: String = "",
     val isServerLoading: Boolean = false,

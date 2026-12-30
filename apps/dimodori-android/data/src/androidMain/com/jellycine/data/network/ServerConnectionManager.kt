@@ -146,7 +146,8 @@ class ServerConnectionManager private constructor(context: Context) {
     /** Sign-in discovery: blocking, credential-free, one time budget. */
     fun discover(entered: String): ProbeResult {
         val deadline = ServerProbe.deadline()
-        val result = discoverServer(entered, httpsSeen(entered), TrustedNetworks.isCurrentTrusted(app)) {
+        val address = KnownServerRoutes.publicAddress(entered) ?: entered
+        val result = discoverServer(address, httpsSeen(address)) {
             ServerProbe.probe(it, deadline)
         }
         result.proof?.baseUrl?.takeIf { it.startsWith("https://") }?.let(::rememberHttps)
@@ -158,14 +159,15 @@ class ServerConnectionManager private constructor(context: Context) {
 
     /** Every address this account may use on the current network. */
     private fun approvedRoutes(
-        logical: String, profile: JSONObject?, lanTrusted: Boolean
+        logical: String, profile: JSONObject?
     ): List<String> {
         val stored = profile?.optJSONArray("routes")
         val learned = if (stored == null) emptyList() else
             (0 until stored.length()).mapNotNull { routeBase(stored.optString(it)) }
         val effective = listOfNotNull(routeBase(profile?.optString("effective").orEmpty()))
         return accountRoutes(logical, learned + effective,
-            profile?.optBoolean("https") == true || httpsSeen(logical), lanTrusted)
+            profile?.optBoolean("https") == true ||
+                httpsSeen(KnownServerRoutes.publicAddress(logical) ?: logical))
     }
 
     /** Probes in priority order within one overall time budget. */
@@ -211,7 +213,6 @@ class ServerConnectionManager private constructor(context: Context) {
                 return ConnectionBinding(account, previous.url ?: throw IOException("Servidor temporalmente inaccesible."))
             }
             var profile = profile(account)
-            val trusted = TrustedNetworks.isCurrentTrusted(app)
             certificateProblems.remove(account)
             if (profile == null) {
                 // No guessing a manual account's identity from a username or server name.
@@ -226,20 +227,12 @@ class ServerConnectionManager private constructor(context: Context) {
             }
             val expectedId = profile?.optString("id").orEmpty()
             val expectedType = profile?.optString("type").orEmpty()
-            // Priority order, never "last used first": returning home must pick the LAN again.
-            val ordered = approvedRoutes(logical, profile, trusted)
+            // Priority order, never "last used first": HTTPS is preferred again when it returns.
+            val ordered = approvedRoutes(logical, profile)
             val verifiedOnNetwork = epoch.get()
             val probe = probeWithin(account, ordered)
-            var expectedName = profile?.optString("name").orEmpty()
-            var selected = selectVerifiedRoute(ordered, expectedId, expectedType, expectedName, probe)
-            // Upgraded sessions have no verified name yet: learn it from a public address,
-            // then the home address can be checked against it.
-            if (selected != null && expectedName.isBlank() && !isLocalRoute(selected.baseUrl)) {
-                expectedName = selected.serverName
-                val home = ordered.filter(::isLocalRoute)
-                selected = selectVerifiedRoute(home, expectedId, expectedType, expectedName, probe)
-                    ?: selected
-            }
+            val expectedName = profile?.optString("name").orEmpty()
+            val selected = selectVerifiedRoute(ordered, expectedId, expectedType, expectedName, probe)
             if (verifiedOnNetwork != epoch.get()) throw IOException("La red cambió durante la verificación.")
             cache[account] = Cached(selected?.baseUrl, verifiedOnNetwork,
                 System.nanoTime() / 1_000_000L + if (selected == null) 10_000L else 30_000L)
@@ -324,8 +317,8 @@ class ServerConnectionManager private constructor(context: Context) {
     fun resourceUrl(logicalUrl: String, userId: String, type: ServerType?, url: String): String? {
         val account = AuthSessionIds.buildServerId(logicalUrl, userId)
         // Recognition only: every address the account could have produced an image URL with.
-        val approved = approvedRoutes(logicalUrl, profile(account), lanTrusted = true) +
-            accountRoutes(logicalUrl)
+        val approved = approvedRoutes(logicalUrl, profile(account)) + accountRoutes(logicalUrl) +
+            listOfNotNull(KnownServerRoutes.pairFor(logicalUrl)?.localUrl)
         val source = approved.sortedByDescending { it.length }.firstOrNull {
             rebaseServerResource(url, it, it) != null
         } ?: return null

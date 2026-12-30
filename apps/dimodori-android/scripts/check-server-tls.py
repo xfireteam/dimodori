@@ -64,7 +64,7 @@ def main():
 
         classpath = ":".join(map(str, jars + [kotlin_lib / "kotlinx-coroutines-core-jvm.jar"]))
         sources = [NET / n for n in ("ServerConnectionManager.kt", "ServerProbe.kt",
-                                     "ServerRoutePolicy.kt", "TrustedNetworks.kt")]
+                                     "ServerRoutePolicy.kt")]
         run("kotlinc", *sources,
             ROOT / "data/src/commonMain/com/jellycine/data/network/ServerType.kt",
             "Stub.kt", ROOT / "scripts/ServerTlsChecks.kt", "-cp", classpath, "-d", "out")
