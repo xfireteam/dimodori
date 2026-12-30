@@ -90,7 +90,7 @@ enum class ProbeProblem(val message: String) {
     HTTP("El servidor respondió con un error HTTP."),
     REDIRECT("Se bloqueó una redirección no segura o repetida."),
     NOT_MEDIA_SERVER("La dirección no corresponde a un servidor compatible."),
-    UNTRUSTED_LAN("La conexión local solo se usa en una red marcada como de confianza."),
+    UNTRUSTED_LAN("La conexión local solo se usa después de confirmar que estás en tu casa."),
     HTTP_NOT_ALLOWED("Este servidor requiere HTTPS: HTTP solo se admite en los servidores autorizados de DIMODORI.")
 }
 

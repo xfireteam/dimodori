@@ -70,12 +70,12 @@ fun ConnectionDiagnosticsDialog(serverName: String, onDismiss: () -> Unit) {
                     Text("Último error: ${value.lastError ?: "Ninguno"}")
                 }
                 val trusted = remember(attempt) { TrustedNetworks.isCurrentTrusted(context) }
-                Text("Red de confianza: ${if (trusted) "Sí" else "No (no se usa la red local)"}")
+                Text("Red local: ${if (trusted) "Activada" else "No confirmada (se usa la ruta pública)"}")
                 if (!trusted) TrustCurrentNetworkButton(onChanged = { attempt++ })
                 else TextButton(onClick = {
                     TrustedNetworks.forgetAll(context)
                     attempt++
-                }) { Text("Olvidar redes de confianza") }
+                }) { Text("Dejar de usar la red local") }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Cerrar") } },

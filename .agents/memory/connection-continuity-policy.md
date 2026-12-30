@@ -33,7 +33,8 @@ un servidor bajo otro (parecen clonados).
 En diciembre de 2026 los puertos públicos sólo respondían por HTTP,
 así que HTTPS es preferencia con respaldo HTTP heredado, no un requisito.
 
-La red local por HTTP exige que el usuario marque su WiFi como de confianza
-(eligió conceder el permiso de ubicación para identificarlo); un error de
-certificado nunca degrada a HTTP, y el HTTP público nuevo se limita a los
-servidores autorizados de DIMODORI.
+La red local por HTTP exige que el usuario confirme que está en casa, sin permiso
+de ubicación: en WiFi la confirmación dura lo que dure la conexión.
+**Why:** el usuario descartó el permiso para no cumplir la política de ubicación de
+Google Play. **How to apply:** no volver a pedirlo para reconocer redes. Un error de
+certificado nunca degrada a HTTP y el HTTP público nuevo se limita a DIMODORI.
