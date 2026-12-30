@@ -118,7 +118,7 @@ fun RouletteFloatingBanner(
 
     LaunchedEffect(visible) {
         if (visible) {
-            delay(5_000L)
+            delay(10_000L)
             visible = false
         }
     }
