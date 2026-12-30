@@ -61,5 +61,44 @@ fun main() {
     expect(rebaseServerResource("http://192.168.1.10:8100/Items/a", local, public) == null)
     expect(rebaseServerResource("http://user@192.168.1.10:8096/a", local, public) == null)
     expect(rebaseServerResource("http://[::1]:8096/a", "http://[::1]:8096", public) == "$public/a")
+    // Shared Emby ids: only the authorized domain/port slot joins accounts.
+    expect(sameLogicalServer("http://dimodori.lat:8100", "http://em.dimodori.com:8100/emby"))
+    expect(sameLogicalServer("http://dimodori.lat:8100", "http://192.168.0.246:8100"))
+    expect(!sameLogicalServer("http://dimodori.lat:8100", "http://dimodori.lat:8098"))
+    expect(!sameLogicalServer("http://dimodori.lat:8920", "http://192.168.0.242:8104"))
+    expect(sameLogicalServer("http://a.invalid:8096", "https://a.invalid:8096"))
+    expect(!sameLogicalServer("http://a.invalid:8096", "http://b.invalid:8096"))
+    expect(KnownServerRoutes.pairFor("http://192.168.0.236:8104") ==
+        KnownServerRoutes.pairFor("http://192.168.0.242:8104"))
+    val routes = accountRoutes("http://em.dimodori.com:8100")
+    expect(routes.first() == "http://192.168.0.246:8100")
+    expect(routes.indexOf("https://em.dimodori.com:8100") < routes.indexOf("http://em.dimodori.com:8100"))
+    expect("http://dimodori.lat:8100" in routes && routes.none { ":8098" in it })
+    expect(accountRoutes("https://dimodori.lat:8100").all { it.startsWith("https://") })
+    expect(accountRoutes("http://dimodori.lat:8100", httpsVerified = true)
+        .all { it.startsWith("https://") || isLocalRoute(it) })
+    expect(discoveryCandidates("http://a.invalid:8096").first() == "https://a.invalid:8096")
+    expect(discoveryCandidates("https://a.invalid").all { it.startsWith("https://") })
+    for (code in listOf(301, 302, 307, 308)) {
+        val followed = followDiscovery("http://a.invalid:8096") { url ->
+            if (url.startsWith("http://")) DiscoveryReply(code, "https://a.invalid:8096/System/Info/Public")
+            else DiscoveryReply(200)
+        }
+        expect(followed?.first == "https://a.invalid:8096")
+    }
+    var requests = 0
+    expect(followDiscovery("https://a.invalid") {
+        requests++; DiscoveryReply(302, "/System/Info/Public")
+    } == null)
+    expect(requests == 1)
+    expect(safeRedirectBase("http://a.invalid", "https://a.invalid/emby/System/Info/Public") == "https://a.invalid/emby")
+    expect(safeRedirectBase("https://a.invalid", "http://a.invalid/System/Info/Public") == null)
+    expect(safeRedirectBase("http://a.invalid", "https://evil.invalid/System/Info/Public") == null)
+    expect(safeRedirectBase("http://a.invalid:8096", "https://a.invalid:9/System/Info/Public") == null)
+    expect(safeRedirectBase("http://a.invalid", "https://a.invalid/login") == null)
+    val lan = "http://192.168.0.246:8100"
+    val other = RouteProof(lan, id, "EMBY", serverName = "S2")
+    expect(selectVerifiedRoute(listOf(lan), id, "EMBY", "S1") { other } == null)
+    expect(selectVerifiedRoute(listOf(lan), id, "EMBY", "S2") { other } == other)
     println("$checks production route-policy checks passed")
 }

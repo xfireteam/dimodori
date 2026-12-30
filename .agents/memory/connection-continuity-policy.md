@@ -22,3 +22,13 @@ automáticamente esa ambigüedad podría enviar un acceso válido a otro servido
 
 **How to apply:** Conservar la sesión durante fallos temporales y explicar el límite
 de migración, en lugar de borrar tokens o relajar las comprobaciones para ocultarlo.
+
+Los servidores Emby de DIMODORI anuncian el mismo identificador interno: la
+identidad de un acceso necesita además el par autorizado de dominio/puerto.
+
+**Why:** unir cuentas sólo por identificador y usuario podía guardar el acceso de
+un servidor bajo otro (parecen clonados).
+
+**How to apply:** nunca emparejar cuentas, rutas ni credenciales sólo por ServerId.
+En diciembre de 2026 los puertos públicos sólo respondían por HTTP,
+así que HTTPS es preferencia con respaldo HTTP heredado, no un requisito.

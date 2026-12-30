@@ -18,7 +18,7 @@ class ConnectionContracts(unittest.TestCase):
         source = (APP / "ui/screens/auth/ServerPresets.kt").read_text()
         urls = re.findall(r'"(http://[^"]+)"', source)
         registry = (DATA / "network/ServerRoutePolicy.kt").read_text()
-        pairs = re.findall(r'ServerRoutePair\("([^"]+)", "([^"]+)"\)', registry)
+        pairs = re.findall(r'ServerRoutePair\("([^"]+)", "([^"]+)"', registry)
         self.assertEqual(list(zip(urls[::2], urls[1::2])), pairs)
 
     def test_identity_is_not_transport_or_username(self):
@@ -38,8 +38,11 @@ class ConnectionContracts(unittest.TestCase):
         self.assertIn("registerDefaultNetworkCallback", manager)
         self.assertIn("verifiedOnNetwork != epoch.get()", manager)
         self.assertIn('profile?.optString("id")', manager)
-        self.assertIn('firstNotNullOfOrNull(::probe)', manager)
-        self.assertIn(".followRedirects(false)", manager)
+        self.assertIn('discoveryCandidates(logical).firstNotNullOfOrNull(probe)', manager)
+        probe = (DATA / "network/ServerProbe.kt").read_text()
+        self.assertIn(".followRedirects(false)", probe)
+        self.assertNotIn("Authorization", probe)
+        self.assertNotIn("sslSocketFactory", probe)
         self.assertIn("10_000L else 30_000L", manager)
         self.assertNotIn("bindProcessToNetwork", manager)
         self.assertNotIn("DohDns", manager)

@@ -41,6 +41,7 @@ import com.jellycine.data.network.DimodoriJson
 import com.jellycine.data.network.NetworkModule
 import com.jellycine.data.network.ConnectionBinding
 import com.jellycine.data.network.ServerConnectionManager
+import com.jellycine.data.network.ConnectionDiagnostic
 import com.jellycine.data.network.ServerType
 import com.jellycine.data.network.trimTrailingSlash
 import com.jellycine.data.preferences.NetworkPreferences
@@ -226,6 +227,14 @@ class MediaRepository(private val context: Context) {
         val result = connections.resolve(logical, user, type, force)
         if (!isCurrentConnectionAccount(result.accountKey)) throw CancellationException("La cuenta cambió.")
         return result
+    }
+
+    suspend fun connectionDiagnostic(): ConnectionDiagnostic? {
+        val preferences = dataStore.data.first()
+        val logical = preferences[SERVER_URL_KEY]?.takeIf { it.isNotBlank() } ?: return null
+        val user = preferences[USER_ID_KEY]?.takeIf { it.isNotBlank() } ?: return null
+        val type = preferences[SERVER_TYPE_KEY]?.let { runCatching { ServerType.valueOf(it) }.getOrNull() }
+        return connections.diagnose(logical, user, type)
     }
 
     suspend fun isCurrentConnectionAccount(accountKey: String): Boolean {
@@ -1062,7 +1071,11 @@ class MediaRepository(private val context: Context) {
                     return@fold Result.success(emptyList<HomeLibrarySectionData>())
                 }
 
-                val session = getApiSession() ?: return@fold Result.failure(
+                val session = try {
+                    getApiSession()
+                } catch (error: java.io.IOException) {
+                    return@fold Result.failure(error)
+                } ?: return@fold Result.failure(
                     Exception(string(R.string.data_error_session_not_available))
                 )
                 val fields = "SeriesName,SeriesId,EpisodeCount,RecursiveItemCount,ChildCount,ProductionYear,EndDate,IndexNumber,ParentIndexNumber,UserData"
@@ -1710,7 +1723,12 @@ class MediaRepository(private val context: Context) {
     }
 
     suspend fun getUserProfileImageUrl(primaryImageTag: String? = null): String? {
-        val config = getSessionConfig()
+        // An avatar is optional: an unreachable server must never crash the screen.
+        val config = try {
+            getSessionConfig()
+        } catch (error: java.io.IOException) {
+            null
+        }
         val serverUrl = config?.serverUrl
         val userId = config?.userId
 
@@ -1851,7 +1869,11 @@ class MediaRepository(private val context: Context) {
      */
     suspend fun getItemDownloadRequest(itemId: String): Result<ItemDownloadRequest> {
         return try {
-            val config = getSessionConfig() ?: return Result.failure(Exception(string(R.string.data_error_session_not_available)))
+            val config = try {
+            getSessionConfig()
+        } catch (error: java.io.IOException) {
+            return Result.failure(error)
+        } ?: return Result.failure(Exception(string(R.string.data_error_session_not_available)))
             val serverUrl = config.serverUrl
             val accessToken = config.accessToken
             if (accessToken.isNullOrBlank()) {
@@ -1908,7 +1930,11 @@ class MediaRepository(private val context: Context) {
         itemId: String,
         item: BaseItemDto
     ): List<OfflineSubtitleRequest> {
-        val config = getSessionConfig() ?: return emptyList()
+        val config = try {
+            getSessionConfig()
+        } catch (error: java.io.IOException) {
+            null
+        } ?: return emptyList()
         val auth = createPlaybackAuthContext(config)
         val token = config.accessToken?.takeIf { it.isNotBlank() } ?: return emptyList()
         val header = AuthHeaderDto.fromServerType(
@@ -2020,7 +2046,11 @@ class MediaRepository(private val context: Context) {
         playbackInfo: com.jellycine.data.model.PlaybackInfoResponse? = null,
         includeAccessToken: Boolean = false
     ): Result<PlaybackRequest> {
-        val config = getSessionConfig() ?: return Result.failure(Exception(string(R.string.data_error_session_not_available)))
+        val config = try {
+            getSessionConfig()
+        } catch (error: java.io.IOException) {
+            return Result.failure(error)
+        } ?: return Result.failure(Exception(string(R.string.data_error_session_not_available)))
         val authContext = createPlaybackAuthContext(config)
         val activePlaybackInfo = playbackInfo ?: run {
             val playbackInfoResult = getPlaybackInfo(
@@ -2063,7 +2093,11 @@ class MediaRepository(private val context: Context) {
         audioTranscodeMode: AudioTranscodeMode = AudioTranscodeMode.AUTO,
         playbackInfo: com.jellycine.data.model.PlaybackInfoResponse? = null
     ): Result<String> {
-        val config = getSessionConfig() ?: return Result.failure(Exception(string(R.string.data_error_session_not_available)))
+        val config = try {
+            getSessionConfig()
+        } catch (error: java.io.IOException) {
+            return Result.failure(error)
+        } ?: return Result.failure(Exception(string(R.string.data_error_session_not_available)))
         val authContext = createPlaybackAuthContext(config)
         val activePlaybackInfo = playbackInfo ?: run {
             val playbackInfoResult = getPlaybackInfo(

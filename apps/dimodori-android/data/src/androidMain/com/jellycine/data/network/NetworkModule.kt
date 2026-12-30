@@ -17,6 +17,10 @@ import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.defaultRequest
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.awaitClose
@@ -185,7 +189,16 @@ object NetworkModule {
         storageDir: File? = null,
         timeoutConfig: NetworkTimeoutConfig? = null
     ): Result<ServerEndpoint> {
-        val candidates = buildBaseUrlCandidates(serverUrl)
+        // Credential-free discovery first (HTTPS preferred, safe redirects followed).
+        val discovered = withContext(Dispatchers.IO) {
+            var failure: String? = null
+            val proof = discoveryCandidates(serverUrl).firstNotNullOfOrNull { candidate ->
+                ensureActive()
+                ServerProbe.probe(candidate).also { failure = it.message ?: failure }.proof
+            }
+            proof to failure
+        }
+        val candidates = listOfNotNull(discovered.first?.baseUrl)
         var lastError: Exception? = null
 
         for (candidate in candidates) {
@@ -211,13 +224,15 @@ object NetworkModule {
                 lastError = Exception(
                     context.getString(R.string.data_error_server_endpoint_http, response.code())
                 )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 lastError = e
             }
         }
 
         return Result.failure(
-            lastError ?: Exception(context.getString(R.string.data_error_server_endpoint_unresolved))
+            lastError ?: discovered.second?.let { Exception(it) } ?: Exception(context.getString(R.string.data_error_server_endpoint_unresolved))
         )
     }
 
@@ -242,10 +257,9 @@ object NetworkModule {
             .dispatcher(dispatcher)
             .connectionPool(ConnectionPool(32, 5, TimeUnit.MINUTES))
             .retryOnConnectionFailure(allowConnectionRetry)
-        if (!accessToken.isNullOrBlank()) {
-            // A redirect must not forward custom authentication headers to another host.
-            builder.followRedirects(false).followSslRedirects(false)
-        }
+        // A redirect must not forward passwords or authentication headers anywhere.
+        // Server discovery follows redirects itself, without credentials.
+        builder.followRedirects(false).followSslRedirects(false)
 
         if (storageDir != null) {
             val networkStore = File(storageDir, "media_store/network_http_cache")
@@ -282,7 +296,8 @@ object NetworkModule {
                     cacheControl.contains("no-store", ignoreCase = true) ||
                     cacheControl.contains("no-cache", ignoreCase = true)
 
-            if (isGet && response.isSuccessful && !hasExplicitCaching && !isUserScopedData) {
+            // Signed-in responses are private and are never marked publicly cacheable.
+            if (accessToken.isNullOrBlank() && isGet && response.isSuccessful && !hasExplicitCaching && !isUserScopedData) {
                 response.newBuilder()
                     .header("Cache-Control", "public, max-age=60")
                     .build()

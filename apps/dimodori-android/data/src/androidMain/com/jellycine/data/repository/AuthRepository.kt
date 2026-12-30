@@ -16,6 +16,7 @@ import com.jellycine.data.model.ServerInfo
 import com.jellycine.data.network.ServerEndpoint
 import com.jellycine.data.network.ServerType
 import com.jellycine.data.network.canonicalServerUrl
+import com.jellycine.data.network.isLocalRoute
 import com.jellycine.data.network.NetworkModule
 import com.jellycine.data.network.ServerConnectionManager
 import com.jellycine.data.preferences.NetworkPreferences
@@ -145,13 +146,19 @@ class AuthRepository(private val context: Context) {
     }
 
     private fun logicalUrlAfterAuthentication(
-        preferences: Preferences, endpoint: ServerEndpoint, userId: String, physicalId: String
+        preferences: Preferences, enteredUrl: String, endpoint: ServerEndpoint,
+        userId: String, physicalId: String
     ): String = savedServers(preferences[SAVED_SERVERS_KEY]).firstOrNull { saved ->
         saved.userId == userId && saved.serverTypeRaw == endpoint.serverType.name &&
-            ServerConnectionManager.get(context).matchesAuthenticatedServer(
-                saved.serverUrl, userId, physicalId, endpoint.serverType, endpoint.baseUrl
-            )
-    }?.serverUrl ?: endpoint.baseUrl
+            listOf(enteredUrl, endpoint.baseUrl).any { address ->
+                ServerConnectionManager.get(context).matchesAuthenticatedServer(
+                    saved.serverUrl, userId, physicalId, endpoint.serverType, address
+                )
+            }
+    }?.serverUrl
+        // Another user of the current server keeps its address, not the transport used today.
+        ?: preferences[SERVER_URL_KEY]?.takeIf { isSameServer(enteredUrl, it) }
+        ?: endpoint.baseUrl
 
     private fun currentServerId(preferences: Preferences): String? {
         val explicitId = preferences[ACTIVE_SERVER_ID_KEY]?.takeIf { it.isNotBlank() }
@@ -368,6 +375,8 @@ class AuthRepository(private val context: Context) {
             }
 
             Result.success(switchedServer)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -409,6 +418,8 @@ class AuthRepository(private val context: Context) {
             seerrRepository.disconnect(removeServer.id)
 
             Result.success(Unit)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -470,6 +481,8 @@ class AuthRepository(private val context: Context) {
             )
 
             Result.success(normalizedServerInfo)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: java.net.UnknownHostException) {
             Result.failure(Exception(string(R.string.auth_error_cannot_reach_server)))
         } catch (e: java.net.ConnectException) {
@@ -522,7 +535,12 @@ class AuthRepository(private val context: Context) {
                     baseUrl = activeUrl,
                     serverType = savedServerType,
                     serverInfo = ServerInfo(
-                        serverName = preferences[SERVER_NAME_KEY]
+                        serverName = preferences[SERVER_NAME_KEY],
+                        productName = when (savedServerType) {
+                            ServerType.EMBY -> "Emby"
+                            ServerType.JELLYFIN -> "Jellyfin"
+                            ServerType.UNKNOWN -> "Media Server"
+                        }
                     )
                 )
             )
@@ -549,33 +567,18 @@ class AuthRepository(private val context: Context) {
         return try {
             legacyStorageMigrated()
             val preferences = dataStore.data.first()
-            val savedServerUrl = preferences[SERVER_URL_KEY]
-            val savedServerType = preferences[SERVER_TYPE_KEY]?.let {
-                runCatching { ServerType.valueOf(it) }.getOrNull()
-            }
 
-            val endpoint = if (isSameServer(serverUrl, savedServerUrl) && savedServerUrl != null && savedServerType != null) {
-                ServerEndpoint(
-                    baseUrl = savedServerUrl,
-                    serverType = savedServerType,
-                    serverInfo = ServerInfo(
-                        serverName = preferences[SERVER_NAME_KEY] ?: "",
-                        productName = when (savedServerType) {
-                            ServerType.EMBY -> "Emby"
-                            ServerType.JELLYFIN -> "Jellyfin"
-                            ServerType.UNKNOWN -> "Media Server"
-                        }
-                    )
-                )
-            } else {
+            // A saved server signs in through its verified route, never a stale address.
+            // If the saved identity no longer matches (server reinstalled), an explicit
+            // password sign-in may rediscover the typed public address; never a LAN IP.
+            val endpoint = authEndpoint(serverUrl, preferences).getOrElse { error ->
+                if (isLocalRoute(serverUrl)) return Result.failure(error)
                 NetworkModule.serverEndpoint(
                     context = context,
                     serverUrl = serverUrl,
                     storageDir = context.filesDir,
                     timeoutConfig = networkPreferences.getTimeoutConfig()
-                ).getOrElse { error ->
-                    return Result.failure(Exception(error.message ?: string(R.string.data_error_server_endpoint_unresolved)))
-                }
+                ).getOrElse { return Result.failure(error) }
             }
 
             val serverName = serverName(
@@ -593,7 +596,7 @@ class AuthRepository(private val context: Context) {
             if (response.isSuccessful && response.body() != null) {
                 val authResult = response.body()!!
                 val logicalUrl = logicalUrlAfterAuthentication(
-                    preferences, endpoint, authResult.user.id, authResult.serverId
+                    preferences, serverUrl, endpoint, authResult.user.id, authResult.serverId
                 )
                 val savedServer = SavedServer(
                     id = buildServerId(serverUrl = logicalUrl, userId = authResult.user.id),
@@ -633,6 +636,8 @@ class AuthRepository(private val context: Context) {
             } else {
                 Result.failure(Exception(string(R.string.auth_error_authentication_failed, response.code())))
             }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -658,6 +663,8 @@ class AuthRepository(private val context: Context) {
             } else {
                 Result.failure(Exception(string(R.string.auth_error_quick_connect_start_failed, response.code())))
             }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -704,7 +711,7 @@ class AuthRepository(private val context: Context) {
                 val authResult = response.body()!!
                 val persistedUsername = authResult.user.name.trim().ifBlank { authResult.user.id }
                 val logicalUrl = logicalUrlAfterAuthentication(
-                    preferences, endpoint, authResult.user.id, authResult.serverId
+                    preferences, serverUrl, endpoint, authResult.user.id, authResult.serverId
                 )
                 val savedServer = SavedServer(
                     id = buildServerId(serverUrl = logicalUrl, userId = authResult.user.id),
@@ -744,6 +751,8 @@ class AuthRepository(private val context: Context) {
             } else {
                 Result.failure(Exception(string(R.string.auth_error_authentication_failed, response.code())))
             }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Result.failure(e)
         }

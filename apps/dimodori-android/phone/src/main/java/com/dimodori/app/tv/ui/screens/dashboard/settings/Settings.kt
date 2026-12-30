@@ -31,6 +31,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.dimodori.app.ui.components.ConnectionDiagnosticsDialog
 import com.dimodori.app.ui.components.DimodoriPromotionsMessage
 import com.dimodori.app.ui.components.DimodoriRequestsUrl
 import com.dimodori.app.ui.components.buildDimodoriWhatsAppUrl
@@ -68,6 +69,7 @@ fun Settings(
     val serverSwitchDialogsState = rememberServerSwitchDialogsState()
 
     var showNetworkDialog by remember { mutableStateOf(false) }
+    var showDiagnostics by remember { mutableStateOf(false) }
     var editingNetworkTimeout by remember { mutableStateOf<NetworkTimeoutField?>(null) }
     val activeSavedServer = remember(uiState.savedServers, uiState.activeServerId) {
         uiState.savedServers.firstOrNull { it.id == uiState.activeServerId }
@@ -205,6 +207,17 @@ fun Settings(
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                     )
                     SettingsItem(
+                        icon = Icons.Rounded.NetworkCheck,
+                        title = "Diagnóstico de conexión",
+                        subtitle = "Ruta, protocolo, latencia y errores",
+                        accentColor = Color(0xFF10B981),
+                        onClick = { showDiagnostics = true }
+                    )
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    )
+                    SettingsItem(
                         icon = Icons.Rounded.Storage,
                         title = stringResource(R.string.settings_cache),
                         subtitle = stringResource(R.string.settings_cache_subtitle),
@@ -274,6 +287,13 @@ fun Settings(
         LaunchedEffect(error) {
             viewModel.clearError()
         }
+    }
+
+    if (showDiagnostics) {
+        ConnectionDiagnosticsDialog(
+            serverName = uiState.serverName ?: stringResource(R.string.settings_unknown_server),
+            onDismiss = { showDiagnostics = false }
+        )
     }
 
     if (showNetworkDialog) {

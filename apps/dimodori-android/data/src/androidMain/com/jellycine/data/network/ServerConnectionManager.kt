@@ -6,6 +6,8 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import com.jellycine.data.security.AuthSessionIds
 import java.io.IOException
+import java.net.InetAddress
+import java.net.URI
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -16,12 +18,21 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 
 data class ConnectionBinding(val accountKey: String, val baseUrl: String)
+
+/** Safe to show on screen: no URL path, query, token or account data. */
+data class ConnectionDiagnostic(
+    val connected: Boolean,
+    val local: Boolean?,
+    val protocol: String?,
+    val port: Int?,
+    val latencyMs: Long?,
+    val certificate: String,
+    val lastError: String?
+)
 
 /**
  * One logical session, multiple verified transports. Never stores or probes with tokens.
@@ -37,14 +48,8 @@ class ServerConnectionManager private constructor(context: Context) {
     private val cache = ConcurrentHashMap<String, Cached>()
     private val locks = ConcurrentHashMap<String, Any>()
     @Volatile private var networkFingerprint: String? = null
-    private val probeClient = OkHttpClient.Builder()
-        .connectTimeout(1500, TimeUnit.MILLISECONDS)
-        .readTimeout(1500, TimeUnit.MILLISECONDS)
-        .callTimeout(2000, TimeUnit.MILLISECONDS)
-        .followRedirects(false)
-        .followSslRedirects(false)
-        .retryOnConnectionFailure(false)
-        .build()
+    private val lastErrors = ConcurrentHashMap<String, String>()
+    private val certificateProblems = ConcurrentHashMap<String, Boolean>()
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) = invalidate()
         override fun onLost(network: Network) = invalidate()
@@ -70,32 +75,11 @@ class ServerConnectionManager private constructor(context: Context) {
 
     private fun invalidate() {
         revisionFlow.value = epoch.incrementAndGet()
+        ServerProbe.evictConnections()
     }
 
     private fun key(account: String): String = MessageDigest.getInstance("SHA-256")
         .digest(account.toByteArray()).joinToString("") { "%02x".format(it) }
-
-    private fun probe(base: String): RouteProof? = runCatching {
-        probeClient.newCall(Request.Builder()
-            .url("${base.trimEnd('/')}/System/Info/Public")
-            .header("Cache-Control", "no-cache, no-store").build()).execute().use { response ->
-            if (!response.isSuccessful || response.body.contentLength() > 65536) return@use null
-            // Bound untrusted responses, including servers with unknown content length.
-            val source = response.body.source()
-            source.request(65537)
-            val text = source.readByteArray(minOf(source.buffer.size, 65537L))
-            if (text.size > 65536) return@use null
-            val json = JSONObject(String(text, Charsets.UTF_8))
-            val id = json.optString("Id").trim()
-            val type = routeServerType(json.optString("ProductName"),
-                response.header("X-Application"), json.optString("Version")) ?: return@use null
-            if (id.isBlank() || id == "null") null else RouteProof(
-                base, id, type,
-                listOf(json.optString("LocalAddress"), json.optString("WanAddress"))
-                    .filter { it.isNotBlank() }
-            )
-        }
-    }.getOrNull()
 
     /** Only call with the ServerId returned by a successful authentication. */
     fun rememberAuthenticated(
@@ -118,10 +102,10 @@ class ServerConnectionManager private constructor(context: Context) {
             }.orEmpty()
             prefs.edit().putString(key(account), JSONObject()
                 .put("id", serverId).put("type", serverType.name)
+                .put("name", previous?.optString("name").orEmpty())
+                .put("https", previous?.optBoolean("https") == true || base.startsWith("https://"))
                 .put("logical", base).put("routes", JSONArray(
-                    (candidates(base) + retained + advertisedUrls.flatMap(::candidates))
-                        .mapNotNull(::routeBase)
-                        .filter { !base.startsWith("https://") || it.startsWith("https://") }.distinct().take(8)
+                    accountRoutes(base, retained + advertisedUrls).take(12)
                 ))
                 .toString()).apply()
             cache.remove(account)
@@ -129,14 +113,52 @@ class ServerConnectionManager private constructor(context: Context) {
         invalidate()
     }
 
-    private fun candidates(logical: String): List<String> {
-        val pair = KnownServerRoutes.pairFor(logical)
-        val roots = if (pair == null) listOf(logical) else
-            listOf(logical, pair.publicUrl, pair.localUrl)
-        return roots.flatMap { root ->
-            val clean = routeBase(root) ?: return@flatMap emptyList()
-            if (clean.endsWith("/emby")) listOf(clean) else listOf(clean, "$clean/emby")
-        }.distinct()
+    private fun profile(account: String): JSONObject? = prefs.getString(key(account), null)
+        ?.let { runCatching { JSONObject(it) }.getOrNull() }
+
+    /** Every address this account may use, including the last verified one. */
+    private fun approvedRoutes(logical: String, profile: JSONObject?): List<String> {
+        val stored = profile?.optJSONArray("routes")
+        val learned = if (stored == null) emptyList() else
+            (0 until stored.length()).mapNotNull { routeBase(stored.optString(it)) }
+        val effective = profile?.optString("effective").orEmpty().let(::routeBase)
+        return (accountRoutes(logical, learned + listOfNotNull(effective),
+            profile?.optBoolean("https") == true) + listOfNotNull(effective)).distinct()
+    }
+
+    /** Skips LAN probes on mobile data or an unrelated subnet; identity is still checked. */
+    private fun canReachLan(url: String): Boolean = runCatching {
+        val connectivity = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val network = connectivity.activeNetwork ?: return false
+        val capabilities = connectivity.getNetworkCapabilities(network) ?: return true
+        if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return true
+        if (!capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+            !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) return false
+        val target = InetAddress.getByName(URI(url).host).address
+        val addresses = connectivity.getLinkProperties(network)?.linkAddresses ?: return true
+        addresses.any { link ->
+            val own = link.address.address
+            own.size == target.size && (0 until link.prefixLength).all { bit ->
+                val mask = 0x80 shr (bit % 8)
+                (own[bit / 8].toInt() and mask) == (target[bit / 8].toInt() and mask)
+            }
+        }
+    }.getOrDefault(true)
+
+    /** Probes in priority order within one overall time budget. */
+    private fun probeWithin(account: String): (String) -> RouteProof? {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(25)
+        val unreachable = mutableSetOf<String>()
+        return probe@{ base ->
+            val root = base.removeSuffix("/emby")
+            if (System.nanoTime() > deadline || root in unreachable) return@probe null
+            val result = ServerProbe.probe(base)
+            if (result.problem == ProbeProblem.CERTIFICATE) certificateProblems[account] = true
+            result.message?.let { lastErrors[account] = it }
+            if (result.problem != null && result.problem != ProbeProblem.HTTP &&
+                result.problem != ProbeProblem.NOT_MEDIA_SERVER) unreachable.add(root)
+            result.proof
+        }
     }
 
     suspend fun resolve(
@@ -165,27 +187,28 @@ class ServerConnectionManager private constructor(context: Context) {
             if (!force && previous != null && previous.epoch == generation && now < previous.until) {
                 return ConnectionBinding(account, previous.url ?: throw IOException("Servidor temporalmente inaccesible."))
             }
-            var profile = prefs.getString(key(account), null)?.let {
-                runCatching { JSONObject(it) }.getOrNull()
-            }
+            var profile = profile(account)
+            val probe = probeWithin(account)
             if (profile == null) {
                 // No guessing a manual account's identity from a username or server name.
-                val original = (if (logical.endsWith("/emby")) listOf(logical)
-                    else listOf(logical, "$logical/emby")).firstNotNullOfOrNull(::probe)
+                val original = discoveryCandidates(logical).firstNotNullOfOrNull(probe)
                 if (original != null && (type == null || type.name == original.serverType)) {
                     rememberAuthenticated(logicalUrl, userId, original.serverId,
                         ServerType.valueOf(original.serverType), original.advertisedUrls)
-                    profile = JSONObject(requireNotNull(prefs.getString(key(account), null)))
+                    profile = profile(account)
                 }
             }
             val expectedId = profile?.optString("id").orEmpty()
             val expectedType = profile?.optString("type").orEmpty()
-            val routes = profile?.optJSONArray("routes")
-            val approved = if (routes == null) emptyList() else (0 until routes.length())
-                .mapNotNull { routeBase(routes.optString(it)) }
-            val ordered = (listOfNotNull(previous?.url) + approved).filter { it in approved }.distinct()
+            val approved = approvedRoutes(logical, profile)
+            // Priority order, never "last used first": returning home must pick the LAN again.
+            val ordered = approved.filter { route ->
+                !isLocalRoute(route) || route.removeSuffix("/emby") == logical.removeSuffix("/emby") ||
+                    canReachLan(route)
+            }
             val verifiedOnNetwork = epoch.get()
-            val selected = selectVerifiedRoute(ordered, expectedId, expectedType, ::probe)
+            val selected = selectVerifiedRoute(ordered, expectedId, expectedType,
+                profile?.optString("name").orEmpty(), probe)
             if (verifiedOnNetwork != epoch.get()) throw IOException("La red cambió durante la verificación.")
             cache[account] = Cached(selected?.baseUrl, verifiedOnNetwork,
                 System.nanoTime() / 1_000_000L + if (selected == null) 10_000L else 30_000L)
@@ -194,9 +217,50 @@ class ServerConnectionManager private constructor(context: Context) {
                     "No se pudo verificar el servidor original. Vuelve a conectarte a su red una vez para conservar este acceso."
                 else "No se pudo conectar al mismo servidor por su dirección local o pública. Tu sesión sigue guardada.")
             }
+            lastErrors.remove(account)
+            // The logical URL (and so the session) never changes; only the transport is recorded.
+            profile?.let {
+                it.put("effective", selected.baseUrl)
+                if (selected.baseUrl.startsWith("https://")) it.put("https", true)
+                // The public address is authoritative for a renamed server.
+                if (!isLocalRoute(selected.baseUrl) || it.optString("name").isBlank()) {
+                    it.put("name", selected.serverName)
+                }
+                prefs.edit().putString(key(account), it.toString()).apply()
+            }
             return ConnectionBinding(account, selected.baseUrl)
         }
     }
+
+    suspend fun diagnose(logicalUrl: String, userId: String, type: ServerType?): ConnectionDiagnostic =
+        withContext(Dispatchers.IO) {
+            val account = AuthSessionIds.buildServerId(logicalUrl, userId)
+            certificateProblems.remove(account)
+            val route = try {
+                resolveBlocking(logicalUrl, userId, type, force = true).baseUrl
+            } catch (error: IOException) {
+                null
+            }
+            val started = System.nanoTime()
+            val check = route?.let(ServerProbe::probe)
+            val latency = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+            val uri = route?.let { URI(it) }
+            val secure = uri?.scheme == "https"
+            ConnectionDiagnostic(
+                connected = check?.proof != null,
+                local = route?.let(::isLocalRoute),
+                protocol = uri?.scheme?.uppercase(),
+                port = uri?.let { if (it.port >= 0) it.port else if (secure) 443 else 80 },
+                latencyMs = latency.takeIf { check?.proof != null },
+                certificate = when {
+                    secure && check?.proof != null -> "Válido"
+                    certificateProblems[account] == true -> "No válido (rechazado)"
+                    route != null -> "Sin HTTPS: conexión HTTP no cifrada"
+                    else -> "Sin comprobar"
+                },
+                lastError = check?.message ?: lastErrors[account]
+            )
+        }
 
     fun forget(logicalUrl: String, userId: String) {
         val account = AuthSessionIds.buildServerId(logicalUrl, userId)
@@ -210,21 +274,20 @@ class ServerConnectionManager private constructor(context: Context) {
         logicalUrl: String, userId: String, authenticatedId: String,
         type: ServerType, authenticatedUrl: String
     ): Boolean {
-        val profile = prefs.getString(key(AuthSessionIds.buildServerId(logicalUrl, userId)), null)
-            ?.let { runCatching { JSONObject(it) }.getOrNull() }
+        // Shared internal ids: the domain/port slot has to match as well.
+        if (authenticatedId.isBlank()) return false
+        val profile = profile(AuthSessionIds.buildServerId(logicalUrl, userId))
+        val sameSlot = sameLogicalServer(logicalUrl, authenticatedUrl)
+        if (!sameSlot) return false
         if (profile != null) return profile.optString("id") == authenticatedId &&
             profile.optString("type") == type.name && authenticatedId.isNotBlank()
-        val pair = KnownServerRoutes.pairFor(logicalUrl) ?: return false
-        return KnownServerRoutes.pairFor(authenticatedUrl) == pair && authenticatedId.isNotBlank()
+        return KnownServerRoutes.pairFor(logicalUrl) != null
     }
 
     /** An image's old URL may still be cached by the screen after a route change. */
     fun resourceUrl(logicalUrl: String, userId: String, type: ServerType?, url: String): String? {
         val account = AuthSessionIds.buildServerId(logicalUrl, userId)
-        val profile = prefs.getString(key(account), null)?.let { runCatching { JSONObject(it) }.getOrNull() }
-        val routes = profile?.optJSONArray("routes")
-        val approved = if (routes == null) candidates(logicalUrl) else
-            (0 until routes.length()).mapNotNull { routeBase(routes.optString(it)) }
+        val approved = approvedRoutes(logicalUrl, profile(account))
         val source = approved.sortedByDescending { it.length }.firstOrNull {
             rebaseServerResource(url, it, it) != null
         } ?: return null

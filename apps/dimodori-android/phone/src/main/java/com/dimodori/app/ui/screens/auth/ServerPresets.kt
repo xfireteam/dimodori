@@ -45,7 +45,7 @@ internal val presetServers = listOf(
         "DIMODORI BASIC",
         "S3",
         "http://dimodori.lat:8104",
-        "http://192.168.0.236:8104"
+        "http://192.168.0.242:8104"
     ),
     PresetServer(
         "DIMODORI",
