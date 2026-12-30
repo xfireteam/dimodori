@@ -62,23 +62,71 @@ fun main() {
     expect(rebaseServerResource("http://user@192.168.1.10:8096/a", local, public) == null)
     expect(rebaseServerResource("http://[::1]:8096/a", "http://[::1]:8096", public) == "$public/a")
     // Shared Emby ids: only the authorized domain/port slot joins accounts.
-    expect(sameLogicalServer("http://dimodori.lat:8100", "http://em.dimodori.com:8100/emby"))
+    expect(sameLogicalServer("http://dimodori.lat:8100", "https://em.dimodori.com:8100/emby"))
     expect(sameLogicalServer("http://dimodori.lat:8100", "http://192.168.0.246:8100"))
     expect(!sameLogicalServer("http://dimodori.lat:8100", "http://dimodori.lat:8098"))
     expect(!sameLogicalServer("http://dimodori.lat:8920", "http://192.168.0.242:8104"))
-    expect(sameLogicalServer("http://a.invalid:8096", "https://a.invalid:8096"))
     expect(!sameLogicalServer("http://a.invalid:8096", "http://b.invalid:8096"))
-    expect(KnownServerRoutes.pairFor("http://192.168.0.236:8104") ==
-        KnownServerRoutes.pairFor("http://192.168.0.242:8104"))
-    val routes = accountRoutes("http://em.dimodori.com:8100")
-    expect(routes.first() == "http://192.168.0.246:8100")
-    expect(routes.indexOf("https://em.dimodori.com:8100") < routes.indexOf("http://em.dimodori.com:8100"))
-    expect("http://dimodori.lat:8100" in routes && routes.none { ":8098" in it })
-    expect(accountRoutes("https://dimodori.lat:8100").all { it.startsWith("https://") })
-    expect(accountRoutes("http://dimodori.lat:8100", httpsVerified = true)
-        .all { it.startsWith("https://") || isLocalRoute(it) })
-    expect(discoveryCandidates("http://a.invalid:8096").first() == "https://a.invalid:8096")
-    expect(discoveryCandidates("https://a.invalid").all { it.startsWith("https://") })
+    val table = mapOf(8920 to 236, 8102 to 234, 8104 to 242, 8100 to 246, 8098 to 248, 8106 to 240)
+    table.forEach { (port, host) ->
+        for (domain in KnownServerRoutes.publicHosts) {
+            expect(KnownServerRoutes.pairFor("http://$domain:$port")?.localUrl == "http://192.168.0.$host:$port")
+        }
+    }
+    // The retired address still names S3 BASIC but is never a route.
+    val retired = "http://192.168.0.236:8104"
+    expect(sameLogicalServer(retired, "http://dimodori.lat:8104"))
+    expect(accountRoutes(retired, lanTrusted = true).none { "192.168.0.236" in it })
+
+    // A private address range alone never enables the LAN.
+    expect(accountRoutes("http://dimodori.lat:8100").none(::isLocalRoute))
+    val home = "http://192.168.0.246:8100"
+    for (logical in listOf("http://dimodori.lat:8100", "https://dimodori.lat:8100")) {
+        val trusted = accountRoutes(logical, httpsVerified = logical.startsWith("https"), lanTrusted = true)
+        expect(trusted.first() == home)
+        if (logical.startsWith("https")) {
+            expect(trusted.filterNot(::isLocalRoute).all { it.startsWith("https://") })
+        }
+    }
+    expect(accountRoutes("http://dimodori.lat:8100", httpsVerified = true).all { it.startsWith("https://") })
+    expect(accountRoutes("https://a.invalid").all { it.startsWith("https://") })
+
+    fun ok(url: String) = ProbeResult(RouteProof(url, id, "EMBY", serverName = "S1"))
+    val asked = mutableListOf<String>()
+    fun discover(entered: String, seen: Boolean = false, trusted: Boolean = false, https: ProbeProblem?) =
+        discoverServer(entered, seen, trusted) { url ->
+            asked.add(url)
+            if (url.startsWith("https://") && https != null) ProbeResult(problem = https) else ok(url)
+        }
+    val preset = "http://dimodori.lat:8100"
+    expect(discover(preset, https = null).proof?.baseUrl == "https://dimodori.lat:8100")
+    expect(discover(preset, https = ProbeProblem.TLS).proof?.baseUrl == preset)
+    asked.clear()
+    expect(discover(preset, https = ProbeProblem.CERTIFICATE).problem == ProbeProblem.CERTIFICATE)
+    expect(asked.none { it.startsWith("http://") })
+    expect(discover(preset, seen = true, https = ProbeProblem.TIMEOUT).proof == null)
+    asked.clear()
+    expect(discover("http://a.invalid:8096", https = ProbeProblem.TLS).problem == ProbeProblem.HTTP_NOT_ALLOWED)
+    expect(asked.none { it.startsWith("http://") })
+    expect(discover("http://a.invalid:8096", https = null).proof != null)
+    asked.clear()
+    expect(discover(home, https = null).problem == ProbeProblem.UNTRUSTED_LAN)
+    expect(asked.isEmpty())
+    expect(discover(home, trusted = true, https = null).proof?.baseUrl == home)
+    // Unreachable roots are asked once; /emby is not retried.
+    asked.clear()
+    discover(preset, https = ProbeProblem.TIMEOUT)
+    expect(asked.count { it.startsWith("https://") } == 1)
+
+    // A certificate error also blocks public HTTP aliases of an existing account.
+    asked.clear()
+    val ordered = probeInOrder(accountRoutes(preset)) { url ->
+        asked.add(url)
+        if (url.startsWith("https://")) ProbeResult(problem = ProbeProblem.CERTIFICATE) else ok(url)
+    }
+    expect(selectVerifiedRoute(accountRoutes(preset), id, "EMBY", "S1") { ordered(it).proof } == null)
+    expect(asked.none { it.startsWith("http://") })
+
     for (code in listOf(301, 302, 307, 308)) {
         val followed = followDiscovery("http://a.invalid:8096") { url ->
             if (url.startsWith("http://")) DiscoveryReply(code, "https://a.invalid:8096/System/Info/Public")
@@ -96,9 +144,10 @@ fun main() {
     expect(safeRedirectBase("http://a.invalid", "https://evil.invalid/System/Info/Public") == null)
     expect(safeRedirectBase("http://a.invalid:8096", "https://a.invalid:9/System/Info/Public") == null)
     expect(safeRedirectBase("http://a.invalid", "https://a.invalid/login") == null)
-    val lan = "http://192.168.0.246:8100"
-    val other = RouteProof(lan, id, "EMBY", serverName = "S2")
-    expect(selectVerifiedRoute(listOf(lan), id, "EMBY", "S1") { other } == null)
-    expect(selectVerifiedRoute(listOf(lan), id, "EMBY", "S2") { other } == other)
+    // Registered LAN addresses need the verified name.
+    val s2 = RouteProof(home, id, "EMBY", serverName = "S2")
+    expect(selectVerifiedRoute(listOf(home), id, "EMBY", "S1") { s2 } == null)
+    expect(selectVerifiedRoute(listOf(home), id, "EMBY", "") { s2 } == null)
+    expect(selectVerifiedRoute(listOf(home), id, "EMBY", "S2") { s2 } == s2)
     println("$checks production route-policy checks passed")
 }

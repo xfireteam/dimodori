@@ -83,6 +83,7 @@ class MediaRepository(private val context: Context) {
     companion object {
         private val SERVER_URL_KEY = stringPreferencesKey("server_url")
         private val SERVER_TYPE_KEY = stringPreferencesKey("server_type")
+        private val SERVER_NAME_KEY = stringPreferencesKey("server_name")
         private val USER_ID_KEY = stringPreferencesKey("user_id")
         private val IS_AUTHENTICATED_KEY = booleanPreferencesKey("is_authenticated")
         private val PROVIDER_KEYS = listOf("Imdb", "Tmdb", "Tvdb")
@@ -197,6 +198,7 @@ class MediaRepository(private val context: Context) {
         }
         val accessToken = secureSessionStore.getToken(AuthSessionIds.buildServerId(serverUrl, userId))
             ?: preferences[LEGACY_ACCESS_TOKEN_KEY]
+        connections.adoptSavedName(serverUrl, userId, preferences[SERVER_NAME_KEY])
         val binding = if (resolveRoute) connections.resolve(serverUrl, userId, serverType)
             else ConnectionBinding(AuthSessionIds.buildServerId(serverUrl, userId), serverUrl)
         // A pending probe must not apply a previous account's credentials after switching.
@@ -224,6 +226,7 @@ class MediaRepository(private val context: Context) {
         val logical = preferences[SERVER_URL_KEY] ?: return null
         val user = preferences[USER_ID_KEY] ?: return null
         val type = preferences[SERVER_TYPE_KEY]?.let { runCatching { ServerType.valueOf(it) }.getOrNull() }
+        connections.adoptSavedName(logical, user, preferences[SERVER_NAME_KEY])
         val result = connections.resolve(logical, user, type, force)
         if (!isCurrentConnectionAccount(result.accountKey)) throw CancellationException("La cuenta cambió.")
         return result
@@ -287,7 +290,12 @@ class MediaRepository(private val context: Context) {
     }
 
     private suspend fun getApiSession(): ApiSession? {
-        val config = getSessionConfig() ?: return null
+        // Callers treat null as "not available now"; a network failure must not escape them.
+        val config = try {
+            getSessionConfig()
+        } catch (error: java.io.IOException) {
+            null
+        } ?: return null
         val newSessionKey = buildString {
             append(config.logicalServerUrl)
             append("|")

@@ -1,6 +1,7 @@
 package com.jellycine.data.network
 
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -11,28 +12,6 @@ import javax.net.ssl.SSLPeerUnverifiedException
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
-
-/** Messages are fixed text: they never carry URLs, tokens or response bodies. */
-enum class ProbeProblem(val message: String) {
-    CERTIFICATE("El certificado HTTPS no es válido."),
-    TLS("El servidor no ofrece HTTPS en ese puerto."),
-    DNS("No se pudo resolver el dominio."),
-    TIMEOUT("El servidor tardó demasiado en responder."),
-    REFUSED("El servidor rechazó la conexión."),
-    NETWORK("No hay conexión con el servidor."),
-    HTTP("El servidor respondió con un error HTTP."),
-    REDIRECT("Se bloqueó una redirección no segura o repetida."),
-    NOT_MEDIA_SERVER("La dirección no corresponde a un servidor compatible.")
-}
-
-data class ProbeResult(
-    val proof: RouteProof? = null,
-    val problem: ProbeProblem? = null,
-    val httpCode: Int? = null
-) {
-    val message: String?
-        get() = problem?.let { if (httpCode != null) "${it.message} (HTTP $httpCode)" else it.message }
-}
 
 private class InfoReply(
     code: Int, location: String?, val application: String?, val text: String?
@@ -49,11 +28,22 @@ object ServerProbe {
         .retryOnConnectionFailure(false)
         .build()
 
-    fun evictConnections() = client.connectionPool.evictAll()
+    /** A network change makes every running check obsolete. */
+    fun cancelAll() {
+        client.dispatcher.cancelAll()
+        client.connectionPool.evictAll()
+    }
 
-    private fun fetch(url: String): InfoReply = client.newCall(
+    /** One budget for a whole selection, shared by every address and redirect. */
+    fun deadline(seconds: Long = 25): Long = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds)
+
+    private fun fetch(url: String, deadline: Long): InfoReply = client.newCall(
         Request.Builder().url(url).header("Cache-Control", "no-cache, no-store").build()
-    ).execute().use { response ->
+    ).also { call ->
+        val remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
+        if (remaining <= 0) throw SocketTimeoutException()
+        call.timeout().timeout(minOf(remaining, 15_000L), TimeUnit.MILLISECONDS)
+    }.execute().use { response ->
         // Bound untrusted responses, including servers with unknown content length.
         val text = if (!response.isSuccessful) null else {
             val source = response.body.source()
@@ -63,8 +53,8 @@ object ServerProbe {
         InfoReply(response.code, response.header("Location"), response.header("X-Application"), text)
     }
 
-    fun probe(base: String): ProbeResult = try {
-        val followed = followDiscovery(base, ::fetch)
+    fun probe(base: String, deadline: Long = deadline()): ProbeResult = try {
+        val followed = followDiscovery(base) { fetch(it, deadline) }
         if (followed == null) ProbeResult(problem = ProbeProblem.REDIRECT) else {
             val (finalBase, reply) = followed
             if (reply.code !in 200..299) {
@@ -81,7 +71,9 @@ object ServerProbe {
                     listOf(json.optString("LocalAddress"), json.optString("WanAddress"))
                         .filter { it.isNotBlank() },
                     json.optString("ServerName"),
-                    base
+                    base,
+                    json.optString("ProductName"),
+                    json.optString("Version")
                 ))
             }
         }
@@ -92,6 +84,8 @@ object ServerProbe {
     } catch (_: UnknownHostException) {
         ProbeResult(problem = ProbeProblem.DNS)
     } catch (_: SocketTimeoutException) {
+        ProbeResult(problem = ProbeProblem.TIMEOUT)
+    } catch (_: InterruptedIOException) {
         ProbeResult(problem = ProbeProblem.TIMEOUT)
     } catch (_: ConnectException) {
         ProbeResult(problem = ProbeProblem.REFUSED)

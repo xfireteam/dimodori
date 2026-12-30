@@ -38,7 +38,7 @@ class ConnectionContracts(unittest.TestCase):
         self.assertIn("registerDefaultNetworkCallback", manager)
         self.assertIn("verifiedOnNetwork != epoch.get()", manager)
         self.assertIn('profile?.optString("id")', manager)
-        self.assertIn('discoveryCandidates(logical).firstNotNullOfOrNull(probe)', manager)
+        self.assertIn('val original = discover(logical)', manager)
         probe = (DATA / "network/ServerProbe.kt").read_text()
         self.assertIn(".followRedirects(false)", probe)
         self.assertNotIn("Authorization", probe)

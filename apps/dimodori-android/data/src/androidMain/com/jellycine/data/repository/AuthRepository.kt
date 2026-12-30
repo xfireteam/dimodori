@@ -16,7 +16,6 @@ import com.jellycine.data.model.ServerInfo
 import com.jellycine.data.network.ServerEndpoint
 import com.jellycine.data.network.ServerType
 import com.jellycine.data.network.canonicalServerUrl
-import com.jellycine.data.network.isLocalRoute
 import com.jellycine.data.network.NetworkModule
 import com.jellycine.data.network.ServerConnectionManager
 import com.jellycine.data.preferences.NetworkPreferences
@@ -470,7 +469,7 @@ class AuthRepository(private val context: Context) {
                     storageDir = context.filesDir,
                     timeoutConfig = networkPreferences.getTimeoutConfig()
                 ).getOrElse { error ->
-                return Result.failure(Exception(error.message ?: string(R.string.auth_error_unable_to_connect)))
+                return Result.failure(error)
             }
 
             val normalizedServerInfo = resolved.serverInfo.copy(
@@ -518,18 +517,19 @@ class AuthRepository(private val context: Context) {
         val savedServerType = preferences[SERVER_TYPE_KEY]?.let {
             runCatching { ServerType.valueOf(it) }.getOrNull()
         }
-        if (isSameServer(serverUrl, savedServerUrl) && savedServerUrl != null && savedServerType != null) {
-            val savedUser = preferences[USER_ID_KEY]
-            val activeUrl = if (!savedUser.isNullOrBlank()) {
-                try {
-                    ServerConnectionManager.get(context)
-                        .resolve(savedServerUrl, savedUser, savedServerType).baseUrl
-                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    return Result.failure(error)
-                }
-            } else savedServerUrl
+        val savedUser = preferences[USER_ID_KEY]
+        // Without a saved account there is nothing verified to reuse: discover again.
+        if (isSameServer(serverUrl, savedServerUrl) && savedServerUrl != null &&
+            savedServerType != null && !savedUser.isNullOrBlank()) {
+            val connections = ServerConnectionManager.get(context)
+            val activeUrl = try {
+                connections.resolve(savedServerUrl, savedUser, savedServerType).baseUrl
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                // A failed identity check is final; it is never bypassed by rediscovery.
+                return Result.failure(error)
+            }
             return Result.success(
                 ServerEndpoint(
                     baseUrl = activeUrl,
@@ -541,7 +541,8 @@ class AuthRepository(private val context: Context) {
                             ServerType.JELLYFIN -> "Jellyfin"
                             ServerType.UNKNOWN -> "Media Server"
                         }
-                    )
+                    ),
+                    verifiedName = connections.verifiedName(savedServerUrl, savedUser)
                 )
             )
         }
@@ -551,11 +552,6 @@ class AuthRepository(private val context: Context) {
             serverUrl = serverUrl,
             storageDir = context.filesDir,
             timeoutConfig = networkPreferences.getTimeoutConfig()
-        ).fold(
-            onSuccess = { Result.success(it) },
-            onFailure = { error ->
-                Result.failure(Exception(error.message ?: string(R.string.data_error_server_endpoint_unresolved)))
-            }
         )
     }
 
@@ -569,16 +565,9 @@ class AuthRepository(private val context: Context) {
             val preferences = dataStore.data.first()
 
             // A saved server signs in through its verified route, never a stale address.
-            // If the saved identity no longer matches (server reinstalled), an explicit
-            // password sign-in may rediscover the typed public address; never a LAN IP.
+            // The definitive address is verified before the password leaves the device.
             val endpoint = authEndpoint(serverUrl, preferences).getOrElse { error ->
-                if (isLocalRoute(serverUrl)) return Result.failure(error)
-                NetworkModule.serverEndpoint(
-                    context = context,
-                    serverUrl = serverUrl,
-                    storageDir = context.filesDir,
-                    timeoutConfig = networkPreferences.getTimeoutConfig()
-                ).getOrElse { return Result.failure(error) }
+                return Result.failure(error)
             }
 
             val serverName = serverName(
@@ -589,7 +578,8 @@ class AuthRepository(private val context: Context) {
                 baseUrl = endpoint.baseUrl,
                 serverType = endpoint.serverType,
                 storageDir = context.filesDir,
-                timeoutConfig = networkPreferences.getTimeoutConfig()
+                timeoutConfig = networkPreferences.getTimeoutConfig(),
+                allowConnectionRetry = false
             )
 
             val response = api.authenticateByName(AuthenticationRequest(username, password))
@@ -612,7 +602,8 @@ class AuthRepository(private val context: Context) {
                 secureSessionStore.putToken(savedServer.id, authResult.accessToken)
                 ServerConnectionManager.get(context).rememberAuthenticated(
                     logicalUrl, authResult.user.id, authResult.serverId, endpoint.serverType,
-                    listOfNotNull(endpoint.baseUrl, endpoint.serverInfo.localAddress, endpoint.serverInfo.wanAddress)
+                    listOfNotNull(endpoint.baseUrl, endpoint.serverInfo.localAddress, endpoint.serverInfo.wanAddress),
+                    endpoint.verifiedName
                 )
                 try {
                     dataStore.edit { prefs ->
@@ -655,7 +646,8 @@ class AuthRepository(private val context: Context) {
                 baseUrl = endpoint.baseUrl,
                 serverType = endpoint.serverType,
                 storageDir = context.filesDir,
-                timeoutConfig = networkPreferences.getTimeoutConfig()
+                timeoutConfig = networkPreferences.getTimeoutConfig(),
+                allowConnectionRetry = false
             )
             val response = api.initiateQuickConnect()
             if (response.isSuccessful && response.body() != null) {
@@ -703,7 +695,8 @@ class AuthRepository(private val context: Context) {
                 baseUrl = endpoint.baseUrl,
                 serverType = endpoint.serverType,
                 storageDir = context.filesDir,
-                timeoutConfig = networkPreferences.getTimeoutConfig()
+                timeoutConfig = networkPreferences.getTimeoutConfig(),
+                allowConnectionRetry = false
             )
 
             val response = api.authenticateWithQuickConnect(QuickConnectDto(secret = secret))
@@ -727,7 +720,8 @@ class AuthRepository(private val context: Context) {
                 secureSessionStore.putToken(savedServer.id, authResult.accessToken)
                 ServerConnectionManager.get(context).rememberAuthenticated(
                     logicalUrl, authResult.user.id, authResult.serverId, endpoint.serverType,
-                    listOfNotNull(endpoint.baseUrl, endpoint.serverInfo.localAddress, endpoint.serverInfo.wanAddress)
+                    listOfNotNull(endpoint.baseUrl, endpoint.serverInfo.localAddress, endpoint.serverInfo.wanAddress),
+                    endpoint.verifiedName
                 )
                 try {
                     dataStore.edit { prefs ->

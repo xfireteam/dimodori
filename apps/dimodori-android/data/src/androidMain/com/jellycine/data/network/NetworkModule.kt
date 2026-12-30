@@ -11,6 +11,7 @@ import com.jellycine.data.DataModuleConfig
 import com.jellycine.data.api.MediaServerApi
 import com.jellycine.data.api.MediaServerApiClient
 import com.jellycine.data.model.AuthHeaderDto
+import com.jellycine.data.model.ServerInfo
 import com.jellycine.data.preferences.NetworkTimeoutConfig
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
@@ -19,6 +20,7 @@ import io.ktor.client.plugins.defaultRequest
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
@@ -189,50 +191,31 @@ object NetworkModule {
         storageDir: File? = null,
         timeoutConfig: NetworkTimeoutConfig? = null
     ): Result<ServerEndpoint> {
-        // Credential-free discovery first (HTTPS preferred, safe redirects followed).
-        val discovered = withContext(Dispatchers.IO) {
-            var failure: String? = null
-            val proof = discoveryCandidates(serverUrl).firstNotNullOfOrNull { candidate ->
-                ensureActive()
-                ServerProbe.probe(candidate).also { failure = it.message ?: failure }.proof
-            }
-            proof to failure
+        // One credential-free discovery, which already is the public information request.
+        val result = withContext(Dispatchers.IO) {
+            ServerConnectionManager.get(context).discover(serverUrl)
         }
-        val candidates = listOfNotNull(discovered.first?.baseUrl)
-        var lastError: Exception? = null
-
-        for (candidate in candidates) {
-            try {
-                val api = createMediaServerApi(
-                    baseUrl = candidate,
-                    storageDir = storageDir,
-                    timeoutConfig = timeoutConfig
-                )
-                val response = api.getPublicSystemInfo()
-                if (response.isSuccessful && response.body() != null) {
-                    val serverInfo = response.body()!!
-                    val detectedType = detectServerType(serverInfo, response.headers())
-                    return Result.success(
-                        ServerEndpoint(
-                            baseUrl = trimTrailingSlash(candidate, trailingSlash = true),
-                            serverType = detectedType,
-                            serverInfo = serverInfo
-                        )
-                    )
-                }
-
-                lastError = Exception(
-                    context.getString(R.string.data_error_server_endpoint_http, response.code())
-                )
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (e: Exception) {
-                lastError = e
-            }
-        }
-
-        return Result.failure(
-            lastError ?: discovered.second?.let { Exception(it) } ?: Exception(context.getString(R.string.data_error_server_endpoint_unresolved))
+        currentCoroutineContext().ensureActive()
+        val proof = result.proof ?: return Result.failure(
+            ServerDiscoveryException(
+                result.problem,
+                result.message ?: context.getString(R.string.data_error_server_endpoint_unresolved)
+            )
+        )
+        return Result.success(
+            ServerEndpoint(
+                baseUrl = trimTrailingSlash(proof.baseUrl, trailingSlash = true),
+                serverType = ServerType.valueOf(proof.serverType),
+                serverInfo = ServerInfo(
+                    id = proof.serverId,
+                    serverName = proof.serverName.takeIf { it.isNotBlank() },
+                    productName = proof.productName.takeIf { it.isNotBlank() },
+                    version = proof.version.takeIf { it.isNotBlank() },
+                    localAddress = proof.advertisedUrls.getOrNull(0),
+                    wanAddress = proof.advertisedUrls.getOrNull(1)
+                ),
+                verifiedName = proof.serverName
+            )
         )
     }
 
@@ -323,7 +306,7 @@ object NetworkModule {
                 val endpoint = request.url.encodedPath
                 Log.w(
                     NETWORK_LOG_TAG,
-                    "${request.method} $endpoint failed in ${durationMs}ms: ${e.message}"
+                    "${request.method} $endpoint failed in ${durationMs}ms: ${e.javaClass.simpleName}"
                 )
                 throw e
             }

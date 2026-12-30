@@ -3,14 +3,7 @@ package com.jellycine.data.network
 import java.net.URI
 
 /** Session identity is the original URL/account; these are transport aliases only. */
-data class ServerRoutePair(
-    val publicUrl: String,
-    val localUrl: String,
-    /** Older registered LAN addresses, tried after [localUrl] and verified the same way. */
-    val otherLocalUrls: List<String> = emptyList()
-) {
-    val localUrls: List<String> get() = listOf(localUrl) + otherLocalUrls
-}
+data class ServerRoutePair(val publicUrl: String, val localUrl: String)
 
 object KnownServerRoutes {
     val publicHosts = listOf("dimodori.lat", "em.dimodori.com")
@@ -21,10 +14,17 @@ object KnownServerRoutes {
         ServerRoutePair("http://dimodori.lat:8106", "http://192.168.0.240:8106"),
         ServerRoutePair("http://dimodori.lat:8920", "http://192.168.0.236:8920"),
         ServerRoutePair("http://dimodori.lat:8102", "http://192.168.0.234:8102"),
-        ServerRoutePair("http://dimodori.lat:8104", "http://192.168.0.242:8104",
-            listOf("http://192.168.0.236:8104")),
+        ServerRoutePair("http://dimodori.lat:8104", "http://192.168.0.242:8104"),
         ServerRoutePair("http://dimodori.lat:32404", "http://192.168.0.246:32400")
     )
+
+    /**
+     * S3 BASIC address shipped up to 1.1.8. Sessions may have been saved under it, so it still
+     * names that account; it is never probed and never receives credentials.
+     */
+    private val retiredAddresses = mapOf("192.168.0.236:8104" to "http://dimodori.lat:8104")
+
+    fun isRegisteredLan(url: String): Boolean = isLocalRoute(url) && pairFor(url) != null
 
     /** A logical server is an authorized domain or registered LAN address plus its port. */
     fun pairFor(url: String): ServerRoutePair? {
@@ -32,7 +32,7 @@ object KnownServerRoutes {
         return pairs.singleOrNull { pair ->
             val public = URI(pair.publicUrl)
             publicHosts.any { key == "$it:${public.port}" } ||
-                pair.localUrls.any { authorityKey(it) == key }
+                authorityKey(pair.localUrl) == key || retiredAddresses[key] == pair.publicUrl
         }
     }
 }
@@ -79,32 +79,121 @@ private fun withEmbyPath(root: String): List<String> {
     return if (clean.endsWith("/emby")) listOf(clean) else listOf(clean, "$clean/emby")
 }
 
-/** Addresses to check while signing in: HTTPS first, typed HTTP only as legacy fallback. */
-fun discoveryCandidates(entered: String): List<String> =
-    listOfNotNull(httpsVariant(entered), routeBase(entered)).flatMap(::withEmbyPath).distinct()
+/** Messages are fixed text: they never carry URLs, tokens or response bodies. */
+enum class ProbeProblem(val message: String) {
+    CERTIFICATE("El certificado de seguridad del servidor no es válido (caducado, no confiable o de otro dominio). No se envió ningún dato de acceso."),
+    TLS("El servidor no ofrece HTTPS en ese puerto."),
+    DNS("No se pudo resolver el dominio."),
+    TIMEOUT("El servidor tardó demasiado en responder."),
+    REFUSED("El servidor rechazó la conexión."),
+    NETWORK("No hay conexión con el servidor."),
+    HTTP("El servidor respondió con un error HTTP."),
+    REDIRECT("Se bloqueó una redirección no segura o repetida."),
+    NOT_MEDIA_SERVER("La dirección no corresponde a un servidor compatible."),
+    UNTRUSTED_LAN("La conexión local solo se usa en una red marcada como de confianza."),
+    HTTP_NOT_ALLOWED("Este servidor requiere HTTPS: HTTP solo se admite en los servidores autorizados de DIMODORI.")
+}
+
+data class ProbeResult(
+    val proof: RouteProof? = null,
+    val problem: ProbeProblem? = null,
+    val httpCode: Int? = null
+) {
+    val message: String?
+        get() = problem?.let { if (httpCode != null) "${it.message} (HTTP $httpCode)" else it.message }
+}
+
+/** A failed sign-in discovery, keeping the reason so callers never retry around it. */
+class ServerDiscoveryException(val problem: ProbeProblem?, message: String) : java.io.IOException(message)
+
+/** Failures that mean the address itself did not answer, so its /emby variant will not either. */
+private val unreachableProblems = setOf(
+    ProbeProblem.CERTIFICATE, ProbeProblem.TLS, ProbeProblem.DNS,
+    ProbeProblem.TIMEOUT, ProbeProblem.REFUSED, ProbeProblem.NETWORK
+)
+
+/** host[:port] whose certificate state is shared by its HTTP and HTTPS addresses. */
+fun tlsSlot(url: String): String? = authorityKey(url)
 
 /**
- * Ordered routes of one account: LAN, then HTTPS, then legacy HTTP. An account entered as
- * HTTPS never gets HTTP; one already verified over HTTPS never goes back to public HTTP.
+ * Checks addresses in order, without credentials. An invalid certificate blocks every
+ * later plain-HTTP public address of that logical server.
+ */
+fun probeInOrder(candidates: List<String>, probe: (String) -> ProbeResult): (String) -> ProbeResult {
+    val unreachable = mutableMapOf<String, ProbeResult>()
+    var rejectedCertificate: ProbeResult? = null
+    return checked@{ base ->
+        val rejected = rejectedCertificate
+        if (rejected != null && base.startsWith("http://") && !isLocalRoute(base)) return@checked rejected
+        val root = base.removeSuffix("/emby")
+        unreachable[root]?.let { return@checked it }
+        val result = probe(base)
+        if (result.problem == ProbeProblem.CERTIFICATE) rejectedCertificate = result
+        if (result.problem in unreachableProblems) unreachable[root] = result
+        result
+    }
+}
+
+/**
+ * Finds the definitive address before any password is sent. HTTPS goes first. Public HTTP
+ * is legacy support for the authorized DIMODORI servers only, never after a certificate
+ * error or once that address has been verified over HTTPS.
+ */
+fun discoverServer(
+    entered: String,
+    httpsSeen: Boolean,
+    lanTrusted: Boolean,
+    probe: (String) -> ProbeResult
+): ProbeResult {
+    val base = routeBase(entered) ?: return ProbeResult(problem = ProbeProblem.NOT_MEDIA_SERVER)
+    if (KnownServerRoutes.isRegisteredLan(base) && !lanTrusted) {
+        return ProbeResult(problem = ProbeProblem.UNTRUSTED_LAN)
+    }
+    val httpAllowed = base.startsWith("http://") &&
+        (isLocalRoute(base) || (KnownServerRoutes.pairFor(base) != null && !httpsSeen))
+    val secure = listOfNotNull(httpsVariant(base), base.takeIf { it.startsWith("https://") })
+    val candidates = (secure + listOfNotNull(base.takeIf { httpAllowed })).flatMap(::withEmbyPath).distinct()
+    val ordered = probeInOrder(candidates, probe)
+    var last = ProbeResult(problem = ProbeProblem.HTTP_NOT_ALLOWED)
+    for (candidate in candidates) {
+        val result = ordered(candidate)
+        if (result.proof != null || result.problem == ProbeProblem.CERTIFICATE) return result
+        last = result
+    }
+    val onlyHttpLeft = !httpAllowed && base.startsWith("http://")
+    return if (onlyHttpLeft && last.problem in unreachableProblems) {
+        ProbeResult(problem = ProbeProblem.HTTP_NOT_ALLOWED)
+    } else last
+}
+
+/**
+ * Ordered routes of one account: LAN, then HTTPS, then legacy HTTP. The account identity is
+ * its logical address; the transport is chosen here. A registered LAN address is used only on
+ * a trusted network, whatever scheme the account was created with. Public HTTP is never used
+ * by an account created or already verified over HTTPS.
  */
 fun accountRoutes(
     logical: String,
     learned: List<String> = emptyList(),
-    httpsVerified: Boolean = false
+    httpsVerified: Boolean = false,
+    lanTrusted: Boolean = false
 ): List<String> {
     val base = routeBase(logical) ?: return emptyList()
     val pair = KnownServerRoutes.pairFor(base)
+    val secureOnly = httpsVerified || base.startsWith("https://")
     val roots = if (pair == null) listOf(base) + learned else {
         val port = URI(pair.publicUrl).port
         val own = URI(base).host.lowercase()
         val hosts = KnownServerRoutes.publicHosts.sortedByDescending { it == own }
-        pair.localUrls + hosts.map { "${URI(base).scheme}://$it:$port" }
+        listOfNotNull(pair.localUrl.takeIf { lanTrusted }) + hosts.map { "http://$it:$port" }
     }
-    val secureOnly = base.startsWith("https://")
     return roots.flatMap { listOfNotNull(httpsVariant(it), routeBase(it)) }
         .flatMap(::withEmbyPath)
-        .filter { !secureOnly || it.startsWith("https://") }
-        .filter { !httpsVerified || it.startsWith("https://") || isLocalRoute(it) }
+        .filter { route ->
+            route.startsWith("https://") || !secureOnly ||
+                // Authorized home address of a DIMODORI server on a trusted network.
+                (pair != null && isLocalRoute(route))
+        }
         .distinct()
         .sortedBy { if (isLocalRoute(it)) 0 else if (it.startsWith("https://")) 1 else 2 }
 }
@@ -164,7 +253,9 @@ data class RouteProof(
     val advertisedUrls: List<String> = emptyList(),
     val serverName: String = "",
     /** Address that was asked, when a safe redirect moved it to [baseUrl]. */
-    val requestedUrl: String = baseUrl
+    val requestedUrl: String = baseUrl,
+    val productName: String = "",
+    val version: String = ""
 )
 
 /** Public Emby responses may omit ProductName; match the existing protocol resolver. */
@@ -193,8 +284,9 @@ fun selectVerifiedRoute(
             proof.serverType == expectedType && routeBase(proof.requestedUrl) == base &&
             // A moved address is only accepted as a safe redirect of the one that was asked.
             safeRedirectBase(base, "${proof.baseUrl}$PUBLIC_INFO_PATH") == routeBase(proof.baseUrl) &&
-            // Shared ids: a LAN address must also announce the same server name.
-            (!isLocalRoute(base) || expectedName.isBlank() || proof.serverName == expectedName)) return proof
+            // Shared ids: a registered LAN address must announce the already verified name.
+            (!isLocalRoute(base) || (expectedName.isNotBlank() && proof.serverName == expectedName) ||
+                (expectedName.isBlank() && !KnownServerRoutes.isRegisteredLan(base)))) return proof
     }
     return null
 }

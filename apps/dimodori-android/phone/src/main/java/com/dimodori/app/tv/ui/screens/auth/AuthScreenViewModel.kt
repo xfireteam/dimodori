@@ -12,6 +12,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import com.jellycine.data.network.ProbeProblem
+import com.jellycine.data.network.ServerDiscoveryException
 
 class AuthScreenViewModel(application: Application) : AndroidViewModel(application) {
     
@@ -50,6 +52,10 @@ class AuthScreenViewModel(application: Application) : AndroidViewModel(applicati
         _uiState.value = _uiState.value.copy(loginErrorMessage = mapLoginError(error))
     }
     
+    fun dismissNetworkTrust() {
+        _uiState.value = _uiState.value.copy(networkTrustNeeded = false)
+    }
+
     fun connectToServer(
         localFallbackUrl: String? = null,
         onSuccess: (serverUrl: String, serverName: String?) -> Unit
@@ -75,9 +81,20 @@ class AuthScreenViewModel(application: Application) : AndroidViewModel(applicati
             val fallbackUrl = localFallbackUrl
                 ?.trim()
                 ?.takeIf { it.isNotEmpty() && it != connectedUrl }
-            if (result.isFailure && fallbackUrl != null) {
+            // A rejected certificate stops here: no other address is tried.
+            val rejected = (result.exceptionOrNull() as? ServerDiscoveryException)
+                ?.problem == ProbeProblem.CERTIFICATE
+            if (result.isFailure && !rejected && fallbackUrl != null) {
                 connectedUrl = fallbackUrl
+                val primary = result
                 result = authRepository.testServerConnection(connectedUrl)
+                val untrusted = (result.exceptionOrNull() as? ServerDiscoveryException)
+                    ?.problem == ProbeProblem.UNTRUSTED_LAN
+                if (untrusted) {
+                    // Keep the public address error and offer to trust the home network.
+                    _uiState.value = _uiState.value.copy(networkTrustNeeded = true)
+                    result = primary
+                }
             }
             
             result.fold(
@@ -243,6 +260,8 @@ class AuthScreenViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private fun mapLoginError(error: Throwable): String {
+        // Connection and certificate failures already carry a safe, readable explanation.
+        if (error is ServerDiscoveryException) return error.message.orEmpty()
         val message = error.message?.trim().orEmpty()
         val code = extractHttpCode(message)
 
@@ -265,6 +284,8 @@ class AuthScreenViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private fun mapServerError(error: Throwable): String {
+        // Connection and certificate failures already carry a safe, readable explanation.
+        if (error is ServerDiscoveryException) return error.message.orEmpty()
         val message = error.message?.trim().orEmpty()
         val code = extractHttpCode(message)
 
@@ -295,6 +316,7 @@ class AuthScreenViewModel(application: Application) : AndroidViewModel(applicati
 }
 
 data class AuthScreenUiState(
+    val networkTrustNeeded: Boolean = false,
     // Server connection state
     val serverUrl: String = "",
     val isServerLoading: Boolean = false,

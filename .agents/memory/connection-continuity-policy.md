@@ -32,3 +32,8 @@ un servidor bajo otro (parecen clonados).
 **How to apply:** nunca emparejar cuentas, rutas ni credenciales sólo por ServerId.
 En diciembre de 2026 los puertos públicos sólo respondían por HTTP,
 así que HTTPS es preferencia con respaldo HTTP heredado, no un requisito.
+
+La red local por HTTP exige que el usuario marque su WiFi como de confianza
+(eligió conceder el permiso de ubicación para identificarlo); un error de
+certificado nunca degrada a HTTP, y el HTTP público nuevo se limita a los
+servidores autorizados de DIMODORI.
