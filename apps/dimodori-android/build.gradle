@@ -11,6 +11,6 @@ plugins {
 }
 
 ext {
-    appVersionCode = 34
-    appVersionName = "1.1.9"
+    appVersionCode = 35
+    appVersionName = "1.1.10"
 }
