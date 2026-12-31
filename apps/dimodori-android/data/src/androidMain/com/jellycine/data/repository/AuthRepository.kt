@@ -603,7 +603,8 @@ class AuthRepository(private val context: Context) {
                 ServerConnectionManager.get(context).rememberAuthenticated(
                     logicalUrl, authResult.user.id, authResult.serverId, endpoint.serverType,
                     listOfNotNull(endpoint.baseUrl, endpoint.serverInfo.localAddress, endpoint.serverInfo.wanAddress),
-                    endpoint.verifiedName
+                    endpoint.verifiedName,
+                    signedInUrl = endpoint.baseUrl
                 )
                 try {
                     dataStore.edit { prefs ->
@@ -721,7 +722,8 @@ class AuthRepository(private val context: Context) {
                 ServerConnectionManager.get(context).rememberAuthenticated(
                     logicalUrl, authResult.user.id, authResult.serverId, endpoint.serverType,
                     listOfNotNull(endpoint.baseUrl, endpoint.serverInfo.localAddress, endpoint.serverInfo.wanAddress),
-                    endpoint.verifiedName
+                    endpoint.verifiedName,
+                    signedInUrl = endpoint.baseUrl
                 )
                 try {
                     dataStore.edit { prefs ->

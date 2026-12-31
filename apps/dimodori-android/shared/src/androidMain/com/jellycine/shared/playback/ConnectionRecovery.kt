@@ -14,7 +14,9 @@ class ConnectionRecovery(
     private val scope: CoroutineScope,
     private val onReconnect: () -> Unit,
     private val onUnavailable: () -> Unit,
-    private val shouldObserve: () -> Boolean = { true }
+    private val shouldObserve: () -> Boolean = { true },
+    private val isStalled: () -> Boolean = { false },
+    private val checkMillis: Long = 5_000L
 ) {
     private var binding: ConnectionBinding? = null
     private var generation = 0L
@@ -23,6 +25,7 @@ class ConnectionRecovery(
     private var applying = false
     private val attempts = ArrayDeque<Long>()
     private var budgetKey: String? = null
+    private var stallRetried = false
 
     fun start(value: ConnectionBinding?, playbackKey: String? = null) {
         stop()
@@ -30,12 +33,27 @@ class ConnectionRecovery(
         val nextBudget = "${value.accountKey}|$playbackKey"
         if (budgetKey != nextBudget) {
             attempts.clear()
+            stallRetried = false
             budgetKey = nextBudget
         }
         monitor = scope.launch {
+            var stalledChecks = 0
             while (true) {
-                delay(5000)
-                if (shouldObserve()) request(force = false)
+                delay(checkMillis)
+                if (!shouldObserve()) continue
+                stalledChecks = if (isStalled()) stalledChecks + 1 else 0
+                if (stalledChecks < STALL_CHECKS) {
+                    request(force = false)
+                } else {
+                    stalledChecks = 0
+                    if (!stallRetried) {
+                        stallRetried = true
+                        request(force = true)
+                    } else {
+                        onUnavailable()
+                        break
+                    }
+                }
             }
         }
     }
@@ -50,6 +68,11 @@ class ConnectionRecovery(
     }
 
     fun retryAfterNetworkError(): Boolean = request(force = true)
+
+    private companion object {
+        /** Checks every 5 s: 45 s of uninterrupted buffering. */
+        const val STALL_CHECKS = 9
+    }
 
     private fun request(force: Boolean): Boolean {
         val expected = binding ?: return false

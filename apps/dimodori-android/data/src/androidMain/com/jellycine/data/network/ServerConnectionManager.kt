@@ -95,7 +95,8 @@ class ServerConnectionManager private constructor(context: Context) {
         serverId: String,
         serverType: ServerType,
         advertisedUrls: List<String> = emptyList(),
-        verifiedName: String = ""
+        verifiedName: String = "",
+        signedInUrl: String? = null
     ) {
         if (serverId.isBlank() || serverType == ServerType.UNKNOWN) return
         val base = routeBase(logicalUrl) ?: return
@@ -112,6 +113,8 @@ class ServerConnectionManager private constructor(context: Context) {
                 .put("id", serverId).put("type", serverType.name)
                 .put("name", verifiedName.ifBlank { previous?.optString("name").orEmpty() })
                 .put("https", previous?.optBoolean("https") == true || base.startsWith("https://"))
+                .put("preferred", signedInUrl?.let(::routeBase)?.let { URI(it).host }
+                    ?: previous?.optString("preferred").orEmpty())
                 .put("logical", base).put("routes", JSONArray(
                     (listOf(base) + retained + advertisedUrls).mapNotNull(::routeBase).distinct().take(12)
                 ))
@@ -167,7 +170,8 @@ class ServerConnectionManager private constructor(context: Context) {
         val effective = listOfNotNull(routeBase(profile?.optString("effective").orEmpty()))
         return accountRoutes(logical, learned + effective,
             profile?.optBoolean("https") == true ||
-                httpsSeen(KnownServerRoutes.publicAddress(logical) ?: logical))
+                httpsSeen(KnownServerRoutes.publicAddress(logical) ?: logical),
+            profile?.optString("preferred")?.takeIf { it.isNotBlank() })
     }
 
     /** Probes in priority order within one overall time budget. */

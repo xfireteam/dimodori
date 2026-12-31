@@ -1,5 +1,6 @@
 package com.dimodori.app.tv.ui.screens.player
 
+import com.dimodori.app.player.PlaybackLoadLogger
 import android.content.Context
 import android.net.Uri
 import android.util.Log
@@ -94,7 +95,8 @@ class PlayerViewModel @Inject constructor(
                 isLoading = false, isPlaying = false,
                 error = "No se pudo reconectar al servidor. Tu sesión sigue guardada."
             )
-        }
+        },
+        isStalled = { _playerState.value.isLoading && _playerState.value.error == null }
     )
 
     private fun restartForConnectionChange() {
@@ -373,6 +375,7 @@ class PlayerViewModel @Inject constructor(
                 
                 exoPlayer?.apply {
                     addListener(playerListener)
+                    addAnalyticsListener(PlaybackLoadLogger)
                     if (streamingMediaSource != null) {
                         setMediaSource(streamingMediaSource!!)
                     } else {

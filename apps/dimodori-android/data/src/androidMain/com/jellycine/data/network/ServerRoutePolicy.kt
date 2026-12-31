@@ -174,14 +174,15 @@ fun discoverServer(
 fun accountRoutes(
     logical: String,
     learned: List<String> = emptyList(),
-    httpsVerified: Boolean = false
+    httpsVerified: Boolean = false,
+    preferredHost: String? = null
 ): List<String> {
     val base = routeBase(logical) ?: return emptyList()
     val pair = KnownServerRoutes.pairFor(base)
     val secureOnly = httpsVerified || base.startsWith("https://")
     val roots = if (pair == null) listOf(base) + learned else {
         val port = URI(pair.publicUrl).port
-        val own = URI(base).host.lowercase()
+        val own = preferredHost?.lowercase() ?: URI(base).host.lowercase()
         val hosts = KnownServerRoutes.publicHosts.sortedByDescending { it == own }
         hosts.map { "http://$it:$port" }
     }

@@ -40,3 +40,9 @@ ni el permiso de ubicación ni el botón para confirmar la red. **How to apply:*
 reintroducir rutas LAN; las sesiones antiguas guardadas con IP local pasan al
 dominio. Un error de certificado nunca degrada a HTTP, así que el certificado
 debe cubrir todos los dominios que usa la app.
+
+El dominio con el que el usuario inicia sesión se usa primero, sin cambiar la
+identidad de la cuenta. Un fallo de reproducción sólo en `em.dimodori.com`
+(dic. 2026) no quedó explicado: ambos dominios se comportan igual sin sesión.
+La cuenta de prueba guardada en secretos dejó de permitir el acceso (401).
+MPV verifica certificados exportando las autoridades de Android; no desactivarlo.

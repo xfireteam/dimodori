@@ -126,6 +126,19 @@ fun main() = runBlocking {
     val recovery = ConnectionRecovery(repo, this, {
         reconnects++; observedPlaying = playing
     }, { failures++ })
+    var stalledRestarts = 0
+    var stalledFailures = 0
+    val stalled = ConnectionRecovery(repo, this, { stalledRestarts++ }, { stalledFailures++ },
+        isStalled = { true }, checkMillis = 10)
+    repo.route = "local" // Healthy address: only the stall may restart.
+    stalled.start(ConnectionBinding("a", "local"), "stuck")
+    delay(600) // One restart, then the error; the loop ends there.
+    expect(stalledRestarts == 1 && stalledFailures == 1)
+    stalled.start(ConnectionBinding("a", "local"), "stuck") // Same video again.
+    delay(600)
+    expect(stalledRestarts == 1 && stalledFailures == 2) // No restart loop.
+    stalled.stop()
+    repo.route = "public"
     recovery.start(ConnectionBinding("a", "local"), "movie")
     expect(recovery.retryAfterNetworkError())
     expect(recovery.retryAfterNetworkError()) // One pending operation only.

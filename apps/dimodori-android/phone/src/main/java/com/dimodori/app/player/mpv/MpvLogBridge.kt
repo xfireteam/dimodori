@@ -15,10 +15,17 @@ object MpvLogBridge : MPVLib.LogObserver {
         AppLogger.log(
             level = mapMpvLevel(level),
             tag = "mpv/$prefix",
-            message = text.trimEnd(),
+            message = redact(text.trimEnd()),
             source = LogSource.MPV
         )
     }
+
+    private val urlPath = Regex("(https?://[^/\\s'\"]+)[^\\s'\"]*")
+    private val secret = Regex("(?i)(api_key|apikey|token)(=\"?|: *)[^&\\s'\",]+")
+
+    /** ffmpeg messages quote full URLs and headers: keep only domain and port. */
+    private fun redact(text: String): String =
+        secret.replace(urlPath.replace(text, "$1/…"), "$1$2***")
 
     private fun mapMpvLevel(level: Int): LogLevel = when (level) {
         MPVLib.MpvLogLevel.MPV_LOG_LEVEL_FATAL -> LogLevel.FATAL

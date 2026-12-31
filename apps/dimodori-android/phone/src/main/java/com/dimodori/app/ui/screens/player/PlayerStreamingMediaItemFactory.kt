@@ -137,7 +137,6 @@ private fun subtitleConfiguration(
     }
 
     val authorizedUri = authorizeUrl(resolvedUri, streamingUrl, requestHeaders)
-    Log.d(TAG, "Resolved authorized subtitle URI: $authorizedUri")
 
     val mimeType = subtitleMimeType(subtitleStream, deliveryUrl)
     val selectionFlags = subtitleSelectionFlags(subtitleStream)

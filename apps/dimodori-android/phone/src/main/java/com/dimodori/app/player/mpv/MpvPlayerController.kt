@@ -11,6 +11,7 @@ import com.jellycine.player.preferences.PlayerPreferences
 import org.jellycine.mpv.MPVLib
 import org.jellycine.mpv.MPVLib.MpvEvent
 import org.jellycine.mpv.MPVLib.MpvFormat
+import kotlin.concurrent.thread
 
 class MpvPlayerController(
     context: Context,
@@ -267,7 +268,8 @@ class MpvPlayerController(
         runCatching { mpv.removeObserver(this) }
         runCatching { mpv.removeLogObserver(MpvLogBridge) }
         runCatching { mpv.detachSurface() }
-        runCatching { mpv.destroy() }
+        // Waits for pending network reads: never on the UI thread, or leaving would freeze it.
+        thread(name = "mpv-release") { runCatching { mpv.destroy() } }
     }
 
     override fun eventProperty(property: String) = Unit
@@ -464,7 +466,10 @@ class MpvPlayerController(
         mpv.setOptionString("ao", audioOutput)
         mpv.setOptionString("hwdec", hardwareDecoding)
         mpv.setOptionString("hwdec-codecs", "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1")
-        mpv.setOptionString("tls-verify", "no")
+        // Certificates are always verified, against the authorities Android itself trusts.
+        mpv.setOptionString("tls-verify", "yes")
+        mpv.setOptionString("tls-ca-file", systemCaFile(appContext))
+        mpv.setOptionString("network-timeout", "20")
         mpv.setOptionString("keep-open", "no")
         mpv.setOptionString("cache", "yes")
         mpv.setOptionString("cache-secs", cacheTimeSeconds)

@@ -4,7 +4,9 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import com.jellycine.data.R
+import com.jellycine.data.network.KnownServerRoutes
 import com.jellycine.data.network.ServerType
+import com.jellycine.data.network.sameLogicalServer
 import com.jellycine.data.util.buildServerUrl
 import com.jellycine.data.util.getServerUrl
 import com.jellycine.data.util.removeQueryParameter
@@ -151,6 +153,10 @@ internal object PlaybackUrlBuilder {
         val server = runCatching { URI.create(serverUrl) }.getOrNull() ?: return false
         if (source.host.isNullOrBlank()) return false
         if (server.host.isNullOrBlank()) return true
+        // Same DIMODORI server through its other domain: keep the credentials headers.
+        if (source.scheme.equals("https", true) && server.scheme.equals("https", true) &&
+            KnownServerRoutes.pairFor(url) != null && sameLogicalServer(url, serverUrl)
+        ) return false
         return !source.host.equals(server.host, ignoreCase = true) ||
             !source.scheme.equals(server.scheme, ignoreCase = true) ||
             effectivePort(source) != effectivePort(server)

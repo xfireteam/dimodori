@@ -139,6 +139,11 @@ fun main() {
     expect(safeRedirectBase("http://a.invalid", "https://evil.invalid/System/Info/Public") == null)
     expect(safeRedirectBase("http://a.invalid:8096", "https://a.invalid:9/System/Info/Public") == null)
     expect(safeRedirectBase("http://a.invalid", "https://a.invalid/login") == null)
+    // The domain used to sign in goes first; the account address stays the same.
+    expect(accountRoutes("http://dimodori.lat:8102", preferredHost = "em.dimodori.com").first() ==
+        "https://em.dimodori.com:8102")
+    expect(accountRoutes("http://dimodori.lat:8102").first() == "https://dimodori.lat:8102")
+
     // Manual private addresses still need the verified name.
     val manualHome = "http://192.168.1.10:8096"
     val s2 = RouteProof(manualHome, id, "EMBY", serverName = "S2")
